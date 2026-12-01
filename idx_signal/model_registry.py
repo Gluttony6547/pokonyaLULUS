@@ -122,6 +122,8 @@ def artifact_sha256_bytes(payload: bytes) -> str:
 
 
 ENSEMBLE_SUFFIX = ".joblib"
+LSTM_SUFFIX = ".h5"
+UPLOAD_SUFFIXES = (ENSEMBLE_SUFFIX, LSTM_SUFFIX)
 ENSEMBLE_TYPE = "ensemble"
 LSTM_TYPE = "lstm"
 
@@ -176,15 +178,16 @@ def load_ensemble_bytes(artifact_data: bytes, name: str, horizon_days: int):
     return _check_ensemble(model, name, horizon_days)
 
 
-@lru_cache(maxsize=64)
-def load_model(artifact_path: str, horizon_days: int, artifact_data: bytes | None = None):
-    if model_type_of(artifact_path) == ENSEMBLE_TYPE:
-        if artifact_data is not None:
-            return load_ensemble_bytes(
-                artifact_data, artifact_filename(artifact_path), horizon_days
-            )
-        return load_ensemble(artifact_path, horizon_days)
-    path = Path(artifact_path)
+def _check_lstm(model, name: str, horizon_days: int):
+    expected = (horizon_days, 1)
+    if tuple(model.input_shape[-2:]) != expected:
+        raise ModelUnavailable(
+            f"{name} mengharapkan masukan {tuple(model.input_shape)}, bukan {expected}"
+        )
+    return model
+
+
+def _load_lstm_file(path: Path, name: str, horizon_days: int):
     try:
         import keras
     except ImportError as error:  # pragma: no cover - environment dependent
@@ -192,14 +195,45 @@ def load_model(artifact_path: str, horizon_days: int, artifact_data: bytes | Non
     try:
         model = keras.models.load_model(str(path), compile=False)
     except Exception as error:
-        raise ModelUnavailable(f"berkas {path.name} gagal dimuat: {error}") from error
+        raise ModelUnavailable(f"berkas {name} gagal dimuat: {error}") from error
+    return _check_lstm(model, name, horizon_days)
 
-    expected = (horizon_days, 1)
-    if tuple(model.input_shape[-2:]) != expected:
-        raise ModelUnavailable(
-            f"{path.name} mengharapkan masukan {tuple(model.input_shape)}, bukan {expected}"
-        )
-    return model
+
+def load_lstm_bytes(artifact_data: bytes, name: str, horizon_days: int):
+    """Open a .h5 upload. Keras needs a path, so the bytes are staged in a temp file."""
+    import os
+    import tempfile
+
+    suffix = Path(name).suffix.lower() or LSTM_SUFFIX
+    handle, staged = tempfile.mkstemp(suffix=suffix)
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(artifact_data)
+        return _load_lstm_file(Path(staged), name, horizon_days)
+    finally:
+        Path(staged).unlink(missing_ok=True)
+
+
+def validate_uploaded_model(payload: bytes, filename: str, horizon_days: int):
+    """Open an upload with the loader its extension selects, before it is stored."""
+    suffix = Path(filename).suffix.lower()
+    if suffix == ENSEMBLE_SUFFIX:
+        return load_ensemble_bytes(payload, filename, horizon_days)
+    if suffix == LSTM_SUFFIX:
+        return load_lstm_bytes(payload, filename, horizon_days)
+    raise ModelUnavailable("berkas model harus berakhiran .h5 atau .joblib")
+
+
+@lru_cache(maxsize=64)
+def load_model(artifact_path: str, horizon_days: int, artifact_data: bytes | None = None):
+    name = artifact_filename(artifact_path)
+    if model_type_of(artifact_path) == ENSEMBLE_TYPE:
+        if artifact_data is not None:
+            return load_ensemble_bytes(artifact_data, name, horizon_days)
+        return load_ensemble(artifact_path, horizon_days)
+    if artifact_data is not None:
+        return load_lstm_bytes(artifact_data, name, horizon_days)
+    return _load_lstm_file(Path(artifact_path), name, horizon_days)
 
 
 def reference_artifact(symbol: str, horizon_days: int) -> dict[str, str]:

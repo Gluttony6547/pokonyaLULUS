@@ -4,7 +4,7 @@ const API = "/api/v1";
 const WIB = "Asia/Jakarta";
 const HORIZONS = [1, 5, 10, 20, 50];
 const WINDOW = Math.max(...HORIZONS);
-const GUEST_HISTORY_LIMIT = 10;
+const GUEST_HISTORY_LIMIT = 5;
 const ADMIN_HISTORY_LIMIT = 200;
 
 const state = {
@@ -200,7 +200,7 @@ function clearAdminSession() {
 
 function renderAdminState() {
   const loggedIn = Boolean(adminToken());
-  $("login-form").hidden = loggedIn;
+  $("admin-entry").hidden = loggedIn;
   $("logout-button").hidden = !loggedIn;
   document.querySelectorAll("[data-admin-only]").forEach((element) => {
     element.hidden = !loggedIn;
@@ -210,11 +210,34 @@ function renderAdminState() {
   if (state.symbol) loadHistory();
 }
 
+function openAdminDialog() {
+  const dialog = $("admin-dialog");
+  if (!dialog || dialog.open) return;
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+  $("login-username").focus();
+}
+
+function closeAdminDialog() {
+  const dialog = $("admin-dialog");
+  if (!dialog || !dialog.open) return;
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+/* A guest never fetches the admin panels, so their rows cannot linger in the page. */
+
+function loadAdminPanels() {
+  if (!adminToken()) return;
+  loadUpdates();
+  loadJobs();
+  if (state.symbol) loadVersions();
+}
+
 function renderHistoryScope() {
   $("history-sub").textContent = adminToken()
     ? `Tanggal harga dan waktu pembuatan tercatat. Menampilkan hingga ${ADMIN_HISTORY_LIMIT} prediksi terakhir.`
-    : `Tanggal harga dan waktu pembuatan tercatat. Menampilkan ${GUEST_HISTORY_LIMIT} prediksi terakhir; ` +
-      "masuk sebagai admin untuk riwayat lengkap.";
+    : `Tanggal harga dan waktu pembuatan tercatat. Menampilkan ${GUEST_HISTORY_LIMIT} prediksi terakhir.`;
 }
 
 async function submitLogin(event) {
@@ -234,6 +257,8 @@ async function submitLogin(event) {
     setAdminSession(session.token, session.expires_at);
     form.reset();
     clearBanner();
+    closeAdminDialog();
+    loadAdminPanels();
   } catch (error) {
     clearAdminSession();
     showBanner("error", "Login admin gagal.", error.message);
@@ -894,6 +919,7 @@ async function loadHistory() {
 /* Update log */
 
 async function loadUpdates() {
+  if (!adminToken()) return;
   setState("updates-state", "", "Memuat riwayat pembaruan…", "");
   try {
     const rows = await api("/update-logs?limit=10");
@@ -988,7 +1014,7 @@ function renderVersions(rows) {
 }
 
 async function loadVersions() {
-  if (!state.symbol) return;
+  if (!state.symbol || !adminToken()) return;
   const symbol = state.symbol;
   setState("models-state", "", "Memuat versi model.", "");
   try {
@@ -1014,7 +1040,7 @@ async function submitUpload(event) {
     showBanner(
       "warn",
       "Pilih berkas model dulu.",
-      "Berkas berekstensi .joblib berisi model ensemble untuk rentang waktu yang dipilih.",
+      "Berkas .h5 (model LSTM) atau .joblib (model ensemble) untuk rentang waktu yang dipilih.",
     );
     return;
   }
@@ -1072,6 +1098,7 @@ function renderJobs(rows) {
 }
 
 async function loadJobs() {
+  if (!adminToken()) return;
   try {
     const rows = await api("/training-jobs?limit=10");
     renderJobs(rows);
@@ -1249,6 +1276,8 @@ function initControls() {
     loadHistory();
   });
   $("login-form").addEventListener("submit", submitLogin);
+  $("admin-entry").addEventListener("click", openAdminDialog);
+  $("admin-close").addEventListener("click", closeAdminDialog);
   $("logout-button").addEventListener("click", () => {
     clearAdminSession();
     clearBanner();
@@ -1309,7 +1338,9 @@ async function boot() {
   } else {
     writeUrlState();
   }
-  await Promise.all([loadHealth(), loadUpdates(), loadJobs()]);
+  await loadHealth();
+  loadAdminPanels();
+  if (window.location.hash === "#admin") openAdminDialog();
   if (state.quoteTimer) window.clearInterval(state.quoteTimer);
   state.quoteTimer = window.setInterval(() => {
     if (isWibMarketOpen()) loadQuote();

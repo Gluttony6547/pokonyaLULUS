@@ -327,6 +327,11 @@ def admin_password() -> str:
     return env_value("ADMIN_PASSWORD", "admin") or "admin"
 
 
+def admin_password_configured() -> bool:
+    """Whether a deployment supplied its own password. The local default is not one."""
+    return bool(env_value("ADMIN_PASSWORD"))
+
+
 ADMIN_TOKEN_HOURS = 12
 
 

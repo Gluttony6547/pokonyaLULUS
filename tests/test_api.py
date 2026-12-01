@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -38,6 +39,35 @@ def admin_client(client) -> TestClient:
 def test_guarded_endpoints_reject_anonymous_callers(client):
     assert client.post("/api/v1/update-logs/refresh").status_code == 401
     assert client.post("/api/v1/model-versions/1/activate").status_code == 401
+    assert client.get("/api/v1/model-versions/ADRO").status_code == 401
+    assert client.get("/api/v1/training-jobs").status_code == 401
+    assert client.get("/api/v1/update-logs").status_code == 401
+
+
+def test_login_refuses_the_local_default_on_a_deployment(client, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+
+    response = client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+    )
+
+    assert response.status_code == 503
+    assert "ADMIN_PASSWORD" in response.json()["detail"]
+
+
+def test_login_accepts_a_configured_password_on_a_deployment(client, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("ADMIN_USERNAME", "owner")
+    monkeypatch.setenv("ADMIN_PASSWORD", "kata-sandi-panjang")
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "owner", "password": "kata-sandi-panjang"},
+    )
+
+    assert response.status_code == 200
 
 
 def test_dashboard_and_assets_are_served(client):
@@ -46,6 +76,12 @@ def test_dashboard_and_assets_are_served(client):
     assert "Sinyal" in root.text
     assert client.get("/static/app.css").status_code == 200
     assert client.get("/static/app.js").status_code == 200
+
+
+def test_api_reads_are_not_cached(client, reference_assets):
+    response = client.get("/api/v1/stocks")
+
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_intraday_quote_endpoint_returns_price_and_timestamp(client, monkeypatch):
@@ -374,7 +410,62 @@ def test_upload_refuses_a_file_with_another_extension(admin_client):
     )
 
     assert response.status_code == 422
+    assert ".h5" in response.json()["detail"]
     assert ".joblib" in response.json()["detail"]
+
+
+def lstm_bytes(horizon_days: int) -> bytes:
+    import os
+    import tempfile
+
+    import keras
+
+    model = keras.Sequential(
+        [
+            keras.layers.Input(shape=(horizon_days, 1)),
+            keras.layers.LSTM(4),
+            keras.layers.Dense(1),
+        ]
+    )
+    handle, path = tempfile.mkstemp(suffix=".h5")
+    os.close(handle)
+    try:
+        model.save(path)
+        return Path(path).read_bytes()
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+def test_upload_accepts_an_h5_lstm_and_serves_it_after_activation(
+    admin_client, prices, reference_assets
+):
+    client = admin_client
+    with db.session() as session:
+        store_prices(session, "ADRO", prices)
+        ensure_model_versions(session, ["ADRO"], [1])
+    payload = lstm_bytes(1)
+
+    response = client.post(
+        "/api/v1/model-versions/upload",
+        files={"file": ("custom_adro.h5", payload, "application/x-hdf5")},
+        data={"symbol": "ADRO", "horizon_days": "1"},
+    )
+
+    assert response.status_code == 200, response.text
+    version = response.json()
+    assert version["artifact_path"].endswith(".h5")
+    assert version["config"]["model_type"] == "lstm"
+    assert version["is_active"] is False
+
+    activated = client.post(f"/api/v1/model-versions/{version['id']}/activate")
+    assert activated.status_code == 200
+
+    reference = prices.iloc[300]["date"]
+    historical = client.get(f"/api/v1/stocks/ADRO/signals/historical?date={reference}")
+    assert historical.status_code == 200, historical.text
+    first = historical.json()["signals"][0]
+    assert first["model_artifact"] == version["artifact_path"]
+    assert first["signal"] in {"BUY", "HOLD", "SELL"}
 
 
 def seed_predictions(count: int = 12) -> None:
@@ -401,12 +492,12 @@ def seed_predictions(count: int = 12) -> None:
             )
 
 
-def test_guest_history_stops_at_the_ten_newest_rows(client, reference_assets):
+def test_guest_history_stops_at_the_five_newest_rows(client, reference_assets):
     seed_predictions()
 
     rows = client.get("/api/v1/predictions/ADRO?limit=200").json()
 
-    assert len(rows) == 10
+    assert len(rows) == 5
     assert rows[0]["data_as_of"] > rows[-1]["data_as_of"]
 
 

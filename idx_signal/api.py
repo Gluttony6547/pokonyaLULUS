@@ -33,7 +33,12 @@ from .historical import (
 )
 from .indicators import compute_indicators
 from .market_data import MarketDataUnavailable, fetch_intraday_quote
-from .model_registry import ModelUnavailable, artifact_filename, artifact_inventory
+from .model_registry import (
+    UPLOAD_SUFFIXES,
+    ModelUnavailable,
+    artifact_filename,
+    artifact_inventory,
+)
 from .models import DailyPrice, ModelVersion, Prediction, Stock
 from .refresh import RefreshInProgress, refresh
 from .scheduler import due_slot, last_success_utc, run_scheduled
@@ -71,8 +76,8 @@ DESCRIPTION = (
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-# The viewer sees the ten newest stored signals; the full history needs the admin token.
-GUEST_HISTORY_LIMIT = 10
+# A guest sees a short history; the full list needs the admin token.
+GUEST_HISTORY_LIMIT = 5
 MAX_MODEL_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
@@ -88,6 +93,15 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Sinyal IDX API", version=__version__, description=DESCRIPTION, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+@app.middleware("http")
+async def no_store_api_responses(request, call_next):
+    """A stored signal is only current for the refresh that wrote it, so API reads are not cached."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def get_session() -> Iterator[Session]:
@@ -151,7 +165,7 @@ def optional_admin(authorization: str | None = Header(default=None)) -> bool:
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> None:
-    """Guard for every write endpoint. Read endpoints stay open for the viewer."""
+    """Guard for every write, plus the reads that expose model and run history."""
     if not optional_admin(authorization):
         raise HTTPException(
             status_code=401,
@@ -161,6 +175,14 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 
 @app.post("/api/v1/auth/login", response_model=AdminToken, tags=["system"])
 def admin_login(payload: AdminLogin) -> AdminToken:
+    if config.on_serverless() and not config.admin_password_configured():
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Login admin belum diatur. Set ADMIN_PASSWORD dan ADMIN_USERNAME "
+                "di lingkungan deployment."
+            ),
+        )
     username_ok = compare_digest(payload.username, config.admin_username())
     password_ok = compare_digest(payload.password, config.admin_password())
     if not (username_ok and password_ok):
@@ -444,7 +466,7 @@ def prediction_history(
     is_admin: bool = Depends(optional_admin),
 ) -> list[SignalOut]:
     normalized = _require_symbol(symbol)
-    # A viewer gets the ten newest rows; anything longer is an admin read.
+    # A guest gets the five newest rows; anything longer is an admin read.
     effective = limit if is_admin else min(limit, GUEST_HISTORY_LIMIT)
     query = select(Prediction).where(Prediction.symbol == normalized)
     if horizon_days is not None:
@@ -488,6 +510,7 @@ def model_versions(
     symbol: str,
     horizon_days: int | None = Query(default=None),
     session: Session = Depends(get_session),
+    _: None = Depends(require_admin),
 ) -> list[ModelVersionOut]:
     normalized = _require_symbol(symbol)
     query = select(ModelVersion).where(ModelVersion.symbol == normalized)
@@ -524,7 +547,7 @@ async def upload_model_version(
     session: Session = Depends(get_session),
     _: None = Depends(require_admin),
 ) -> ModelVersionOut:
-    """Save an uploaded ensemble as a new candidate version.
+    """Save an uploaded .h5 or .joblib model as a new candidate version.
 
     The file is stored beside the trained artifacts and waits for an explicit
     activation, so an upload never replaces the version that is serving.
@@ -532,8 +555,10 @@ async def upload_model_version(
     normalized = _require_symbol(symbol)
     horizon = _require_horizon(horizon_days)
     filename = (file.filename or "").strip()
-    if not filename.lower().endswith(".joblib"):
-        raise HTTPException(status_code=422, detail="Berkas model harus berakhiran .joblib.")
+    if not filename.lower().endswith(UPLOAD_SUFFIXES):
+        raise HTTPException(
+            status_code=422, detail="Berkas model harus berakhiran .h5 atau .joblib."
+        )
     payload = await file.read(MAX_MODEL_UPLOAD_BYTES + 1)
     if not payload:
         raise HTTPException(status_code=422, detail="Berkas model kosong.")
@@ -584,7 +609,9 @@ def cron_refresh(authorization: str | None = Header(default=None)) -> dict:
 
 @app.get("/api/v1/update-logs", response_model=list[UpdateLogOut], tags=["system"])
 def update_logs(
-    limit: int = Query(default=12, ge=1, le=100), session: Session = Depends(get_session)
+    limit: int = Query(default=12, ge=1, le=100),
+    session: Session = Depends(get_session),
+    _: None = Depends(require_admin),
 ) -> list[UpdateLogOut]:
     return [UpdateLogOut.model_validate(row) for row in recent_updates(session, limit)]
 
@@ -614,7 +641,9 @@ def trigger_refresh(
 
 @app.get("/api/v1/training-jobs", response_model=list[TrainingJobOut], tags=["models"])
 def training_jobs(
-    limit: int = Query(default=12, ge=1, le=100), session: Session = Depends(get_session)
+    limit: int = Query(default=12, ge=1, le=100),
+    session: Session = Depends(get_session),
+    _: None = Depends(require_admin),
 ) -> list[TrainingJobOut]:
     return [TrainingJobOut.model_validate(row) for row in recent_training_jobs(session, limit)]
 

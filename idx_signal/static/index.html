@@ -23,15 +23,6 @@
       <p class="wordmark">Sinyal<abbr title="Bursa Efek Indonesia">IDX</abbr></p>
       <p class="freshness" id="freshness" aria-live="polite">Memeriksa pembaruan terakhir…</p>
       <div class="topbar-actions">
-        <form class="login-form" id="login-form" hidden>
-          <label class="visually-hidden" for="login-username">Username admin</label>
-          <input type="text" id="login-username" name="username" autocomplete="username" placeholder="Username" required />
-          <label class="visually-hidden" for="login-password">Password admin</label>
-          <input type="password" id="login-password" name="password" autocomplete="current-password" placeholder="Password" required />
-          <button type="submit" class="button" id="login-submit">Masuk admin</button>
-        </form>
-        <button type="button" class="button" id="refresh-button" data-admin-only>Perbarui harga</button>
-        <button type="button" class="button button-quiet" id="logout-button" hidden>Keluar</button>
         <button type="button" class="button button-quiet" id="theme-toggle" aria-pressed="false">
           Mode gelap
         </button>
@@ -40,7 +31,55 @@
 
     <div class="banner" id="banner" role="status" hidden></div>
 
+    <dialog class="admin-dialog" id="admin-dialog" aria-labelledby="admin-heading">
+      <form class="admin-login" id="login-form">
+        <div class="admin-dialog-head">
+          <h2 id="admin-heading">Masuk admin</h2>
+          <button type="button" class="button button-quiet" id="admin-close">Tutup</button>
+        </div>
+        <p class="card-note">
+          Panel model, pelatihan, dan riwayat lengkap hanya terbuka setelah masuk.
+        </p>
+        <label class="field">
+          <span>Username</span>
+          <input type="text" id="login-username" name="username" autocomplete="username" required />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <input
+            type="password"
+            id="login-password"
+            name="password"
+            autocomplete="current-password"
+            required
+          />
+        </label>
+        <button type="submit" class="button" id="login-submit">Masuk</button>
+      </form>
+    </dialog>
+
     <main class="layout">
+      <section
+        class="panel wide admin-bar"
+        id="admin-bar"
+        aria-label="Kontrol admin"
+        hidden
+        data-admin-only
+      >
+        <div class="panel-head">
+          <div>
+            <h2>Kontrol admin</h2>
+            <p class="panel-sub">
+              Perbarui harga dan kelola model. Panel ini tidak tampil untuk tamu.
+            </p>
+          </div>
+          <div class="admin-actions">
+            <button type="button" class="button" id="refresh-button">Perbarui harga</button>
+            <button type="button" class="button button-quiet" id="logout-button">Keluar admin</button>
+          </div>
+        </div>
+      </section>
+
       <section class="panel" id="signals" aria-labelledby="signals-heading">
         <div class="panel-head">
           <div>
@@ -143,8 +182,7 @@
           <div>
             <h2 id="history-heading">Riwayat sinyal</h2>
             <p class="panel-sub" id="history-sub">
-              Tanggal harga dan waktu pembuatan tercatat. Menampilkan 10 prediksi terakhir; masuk sebagai
-              admin untuk riwayat lengkap.
+              Tanggal harga dan waktu pembuatan tercatat. Menampilkan 5 prediksi terakhir.
             </p>
           </div>
           <label class="field">
@@ -172,7 +210,13 @@
         </div>
       </section>
 
-      <section class="panel wide" id="updates" aria-labelledby="updates-heading">
+      <section
+        class="panel wide"
+        id="updates"
+        aria-labelledby="updates-heading"
+        hidden
+        data-admin-only
+      >
         <div class="panel-head">
           <div>
             <h2 id="updates-heading">Riwayat pembaruan data</h2>
@@ -185,7 +229,13 @@
         <ol class="log-list" id="update-list"></ol>
       </section>
 
-      <section class="panel wide" id="models" aria-labelledby="models-heading">
+      <section
+        class="panel wide"
+        id="models"
+        aria-labelledby="models-heading"
+        hidden
+        data-admin-only
+      >
         <div class="panel-head">
           <div>
             <h2 id="models-heading">Model dan pelatihan</h2>
@@ -196,19 +246,19 @@
           </div>
         </div>
 
-        <form class="train-form" id="upload-form" data-admin-only>
+        <form class="train-form" id="upload-form">
           <label class="field">
             <span>Rentang waktu</span>
             <select id="upload-horizon"></select>
           </label>
           <label class="field">
-            <span>Berkas model (.joblib)</span>
-            <input type="file" id="upload-file" accept=".joblib" required />
+            <span>Berkas model (.h5 atau .joblib)</span>
+            <input type="file" id="upload-file" accept=".h5,.joblib" required />
           </label>
           <button type="submit" class="button" id="upload-submit">Unggah model</button>
         </form>
 
-        <form class="train-form" id="train-form" data-admin-only>
+        <form class="train-form" id="train-form">
           <label class="field">
             <span>Rentang waktu</span>
             <select id="train-horizon"></select>
@@ -257,6 +307,9 @@
       <p>
         Sinyal bukan saran investasi. Aplikasi tidak bertransaksi atau mengelola
         portofolio.
+      </p>
+      <p>
+        <button type="button" class="link-button" id="admin-entry">Masuk admin</button>
       </p>
     </footer>
 

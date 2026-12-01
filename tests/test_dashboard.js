@@ -210,6 +210,34 @@ test("saved history rows calculate independent ranges from each stored close and
   assert.equal(elements.get("history-wrap").hidden, false);
 });
 
+test("guests see the signal dashboard while the admin surfaces stay hidden", () => {
+  assert.match(html, /<section[^>]*class="panel wide admin-bar"[^>]*hidden[^>]*data-admin-only/);
+  assert.match(html, /<section[^>]*id="updates"[^>]*hidden[^>]*data-admin-only/);
+  assert.match(html, /<section[^>]*id="models"[^>]*hidden[^>]*data-admin-only/);
+  assert.match(html, /<dialog[^>]*id="admin-dialog"/);
+  assert.match(html, /<button[^>]*id="admin-entry"[^>]*>Masuk admin</);
+  assert.doesNotMatch(html, /class="login-form"/);
+  assert.match(html, /accept="\.h5,\.joblib"/);
+});
+
+test("a guest history request asks for five rows", async () => {
+  const { context } = createDashboard();
+  const urls = [];
+  context.fetch = (url) => {
+    urls.push(String(url));
+    return Promise.resolve({ ok: true, status: 200, text: async () => "[]" });
+  };
+
+  vm.runInContext(
+    "state.symbol = 'ADRO'; state.historyHorizon = '1'; globalThis.historyLoad = loadHistory()",
+    context,
+  );
+  await context.historyLoad;
+
+  assert.equal(urls.length, 1);
+  assert.match(urls[0], /\/predictions\/ADRO\?horizon_days=1&limit=5$/);
+});
+
 test("visible table labels and the range disclaimer match the approved wording", () => {
   const signalTable = html.match(/<table class="signal-table">([\s\S]*?)<\/table>/)?.[1];
   const historyTable = html.match(/<table class="plain-table">([\s\S]*?)<\/table>/)?.[1];

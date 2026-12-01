@@ -19,7 +19,14 @@ from idx_signal.storage import ensure_reference_data
 @pytest.fixture(autouse=True)
 def isolated_store(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_SQLITE_PATH", str(tmp_path / "test.sqlite3"))
-    for name in ("IDX_DATABASE_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED"):
+    for name in (
+        "IDX_DATABASE_URL",
+        "DATABASE_URL",
+        "DATABASE_URL_UNPOOLED",
+        "ADMIN_USERNAME",
+        "ADMIN_PASSWORD",
+        "VERCEL",
+    ):
         monkeypatch.delenv(name, raising=False)
     db.clear_caches()
     db.init_db()

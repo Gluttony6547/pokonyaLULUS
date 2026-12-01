@@ -21,6 +21,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
 from sqlalchemy import select
@@ -31,11 +32,13 @@ from .metrics import score_classes
 from .model_registry import (
     ENSEMBLE_SUFFIX,
     ENSEMBLE_TYPE,
+    LSTM_SUFFIX,
+    LSTM_TYPE,
     Scalers,
     artifact_sha256_bytes,
     build_ensemble,
-    load_ensemble_bytes,
     scalers_from_research,
+    validate_uploaded_model,
 )
 from .models import ModelVersion, TrainingJob
 from .signals import classify_return
@@ -204,7 +207,7 @@ def register_uploaded_model(
     session: Session, symbol: str, horizon_days: int, payload: bytes, filename: str
 ) -> ModelVersion:
     """Store an uploaded artifact as a new candidate; never change a saved version."""
-    load_ensemble_bytes(payload, filename, horizon_days)
+    validate_uploaded_model(payload, filename, horizon_days)
     digest = artifact_sha256_bytes(payload)
     duplicate = session.scalars(
         select(ModelVersion).where(
@@ -227,17 +230,23 @@ def register_uploaded_model(
         frame["date"].iloc[-1] if not frame.empty else datetime.now(timezone.utc).date()
     )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    suffix = Path(filename).suffix.lower()
+    model_type = LSTM_TYPE if suffix == LSTM_SUFFIX else ENSEMBLE_TYPE
     version = register_model_version(
         session,
         symbol=symbol,
         horizon_days=horizon_days,
-        artifact_path=f"UPLOADED_{symbol}_Target_{horizon_days}_{stamp}{ENSEMBLE_SUFFIX}",
+        artifact_path=f"UPLOADED_{symbol}_Target_{horizon_days}_{stamp}{suffix}",
         artifact_sha256=digest,
         data_until=data_until,
         metrics={},
         config_payload={
-            "model_type": ENSEMBLE_TYPE,
-            "architecture": "uploaded joblib model",
+            "model_type": model_type,
+            "architecture": (
+                "uploaded .h5 LSTM model"
+                if model_type == LSTM_TYPE
+                else "uploaded joblib ensemble"
+            ),
             "input": "close window, H sessions",
             "source": "uploaded",
             **scalers.as_config(),

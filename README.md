@@ -28,11 +28,11 @@ Asia/Jakarta, skipping weekends and recorded IDX holidays.
 - Price chart, indicator context (SMA, RSI, MACD, Bollinger), signal history per
   horizon, data update log, and model versions with their holdout metrics.
 - Retraining on the stored price history, queued as a job with visible status,
-  and uploading a saved ensemble as a new candidate version. An upload never
-  replaces the version that is serving; it waits for the same activation step a
-  retrained candidate does.
-- Prediction history: the ten newest stored signals for a viewer, and the full
-  history after an admin login.
+  and uploading a saved model (`.h5` LSTM or `.joblib` ensemble) as a new
+  candidate version. An upload never replaces the version that is serving; it
+  waits for the same activation step a retrained candidate does.
+- Prediction history: the five newest stored signals for a guest, and up to 200
+  after an admin login.
 - Light and dark themes, keyboard navigation, and explicit empty, loading, and
   error states.
 
@@ -141,6 +141,8 @@ preset on "Other", and set:
 | `IDX_DATABASE_URL` | your Postgres connection string |
 | `IDX_DATABASE_SCHEMA` | a schema name, when that database already holds tables using the same names |
 | `CRON_SECRET` | a long random string |
+| `ADMIN_USERNAME` | the admin name for the model and run panels |
+| `ADMIN_PASSWORD` | a long random password; the login endpoint answers 503 until it is set |
 
 Then deploy. The cron entries in `vercel.json` start firing on the first
 production deployment. Container instances scale down after a few idle minutes,
