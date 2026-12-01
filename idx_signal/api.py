@@ -160,6 +160,10 @@ def _verify_admin_token(token: str) -> bool:
 
 def optional_admin(authorization: str | None = Header(default=None)) -> bool:
     """Whether the caller holds a valid admin token, without rejecting anyone else."""
+    if config.on_serverless() and not config.admin_password_configured():
+        # The signing key comes from the password, so the local default would be a
+        # public key: anyone could mint a token the service would accept.
+        return False
     scheme, _, token = (authorization or "").partition(" ")
     return scheme == "Bearer" and bool(token) and _verify_admin_token(token.strip())
 

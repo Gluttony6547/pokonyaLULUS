@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -68,6 +71,20 @@ def test_login_accepts_a_configured_password_on_a_deployment(client, monkeypatch
     )
 
     assert response.status_code == 200
+
+
+def test_a_forged_token_cannot_open_admin_endpoints_on_a_deployment(client, monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    expires_at = int(time.time()) + 3600
+    key = hashlib.sha256(b"idx-admin:admin").digest()
+    signature = hmac.new(key, str(expires_at).encode(), hashlib.sha256).hexdigest()
+
+    response = client.get(
+        "/api/v1/training-jobs", headers={"Authorization": f"Bearer {expires_at}.{signature}"}
+    )
+
+    assert response.status_code == 401
 
 
 def test_dashboard_and_assets_are_served(client):
@@ -509,12 +526,18 @@ def test_admin_history_returns_every_stored_row(admin_client, reference_assets):
     assert len(rows) == 12
 
 
-def test_training_finishes_inside_the_request_on_serverless(admin_client, prices, monkeypatch):
+def test_training_finishes_inside_the_request_on_serverless(client, prices, monkeypatch):
     monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("ADMIN_PASSWORD", "sandi-uji-panjang")
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "sandi-uji-panjang"}
+    )
+    assert login.status_code == 200, login.text
+    client.headers["Authorization"] = f"Bearer {login.json()['token']}"
     with db.session() as session:
         store_prices(session, "ADRO", prices)
 
-    response = admin_client.post(
+    response = client.post(
         "/api/v1/training-jobs", json={"symbol": "ADRO", "horizon_days": 1, "force": True}
     )
 
