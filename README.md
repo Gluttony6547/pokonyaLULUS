@@ -33,6 +33,9 @@ Asia/Jakarta, skipping weekends and recorded IDX holidays.
   waits for the same activation step a retrained candidate does.
 - Prediction history: the five newest stored signals for a guest, and up to 200
   after an admin login.
+- Research news corpus: the labelled headlines and the daily sentiment counts
+  the reference research produced, per ticker, filterable by the same reference
+  date as the signal panel. Read-only, and it is not a live feed.
 - Light and dark themes, keyboard navigation, and explicit empty, loading, and
   error states.
 
@@ -58,6 +61,9 @@ python -m idx_signal.cli serve --port 8000
 Open `http://127.0.0.1:8000` for the dashboard, `/docs` for the API schema, and
 `/api/v1/health` for the machine-readable status. Copy `.env.example` to `.env`
 to point it at Postgres or to change the schedule; `.env` is gitignored.
+
+A local run without `ADMIN_PASSWORD` shows no admin panels at all. Set one in
+`.env`, or set `IDX_ADMIN_ALLOW_DEFAULT=1` to keep the built-in `admin` login.
 
 Fill the database with prices and signals with a manual update, either from the
 button on the dashboard or:
@@ -144,6 +150,12 @@ preset on "Other", and set:
 | `ADMIN_USERNAME` | the admin name for the model and run panels |
 | `ADMIN_PASSWORD` | a long random password; the login endpoint answers 503 until it is set |
 
+`ADMIN_PASSWORD` is required on every host, not only on Vercel: a container
+that leaves it unset answers 503 to `/api/v1/auth/login` rather than accepting
+the built-in `admin`/`admin`. Repeated failed logins from one caller are
+throttled, because that password is the only credential. A workstation that
+wants the built-in login can set `IDX_ADMIN_ALLOW_DEFAULT=1`.
+
 Then deploy. The cron entries in `vercel.json` start firing on the first
 production deployment. Container instances scale down after a few idle minutes,
 which is why the schedule is driven by cron and not by the in-process loop; the
@@ -211,7 +223,34 @@ data date.
 
 The research also trained on 19 features including news sentiment. This service
 uses the closing-price window the artifacts expect and recomputes the indicators
-for context only, so it is the price path of the research, not the sentiment
-path. Holdout metrics shown per model version come from the research test split
-(`source: reference holdout`) or from a retraining run's chronological holdout
-(`source: retrained, chronological holdout`), whichever produced that version.
+for context only, so the served prediction is the price path of the research,
+not the sentiment path. Holdout metrics shown per model version come from the
+research test split (`source: reference holdout`) or from a retraining run's
+chronological holdout (`source: retrained, chronological holdout`), whichever
+produced that version.
+
+## The news corpus
+
+The dashboard's news panel reads two files the research already produced, and
+nothing else:
+
+| Path | Contents |
+|------|----------|
+| `data/research/News Headlines/headlines_<SYMBOL>.csv` | 24,151 labelled headlines with title, URL, publisher, date, sentiment |
+| `data/research/Data Fusion of Historical and Sentiment/Fusion_Data_<SYMBOL>.csv` | the fused per-session counts: `negative`, `positive`, `total_news`, `sentiment` |
+
+The headline extract is derived from `CODE/Labelled News Data` by keeping five
+columns and dropping the article bodies, which is why the image carries about
+12 MB instead of 117 MB.
+
+The corpus ends on **25 September 2023**. A signal computed from 2026 prices has
+no news behind it in this data, and the panel says so instead of rendering a
+zero that would read as neutral sentiment. The stored `sentiment` code is
+decoded as `-1` negative, `0` no news, `1` mixed, `2` positive, matching the
+notebook's `apply_sentiment` rule.
+
+There is no scraper. `CODE/pipeline_process.ipynb` fetches with `gnews` and
+labels with a pickled SVM, but the pickle is not in the repository, and a
+scraper inside a request path would put an unlabelled, unversioned feed in
+front of a thesis reader. Retraining that classifier and adding live ingestion
+is planned in `docs/superpowers/plans/2026-12-02-news-sentiment-pipeline.md`.

@@ -32,8 +32,13 @@ def client() -> TestClient:
 
 
 @pytest.fixture
-def admin_client(client) -> TestClient:
-    response = client.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"})
+def admin_client(client, monkeypatch) -> TestClient:
+    monkeypatch.setenv("ADMIN_USERNAME", "pemilik")
+    monkeypatch.setenv("ADMIN_PASSWORD", "sandi-uji-panjang")
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "pemilik", "password": "sandi-uji-panjang"},
+    )
     assert response.status_code == 200, response.text
     client.headers["Authorization"] = f"Bearer {response.json()['token']}"
     return client
@@ -58,6 +63,107 @@ def test_login_refuses_the_local_default_on_a_deployment(client, monkeypatch):
 
     assert response.status_code == 503
     assert "ADMIN_PASSWORD" in response.json()["detail"]
+
+
+def test_login_refuses_the_built_in_password_on_a_plain_host(client, monkeypatch):
+    """The 503 is about being a deployment, not about being Vercel.
+
+    The Docker path documented in the README never sets VERCEL, so tying the
+    refusal to that variable left `admin`/`admin` usable on every container.
+    """
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("IDX_ADMIN_ALLOW_DEFAULT", raising=False)
+    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+
+    response = client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+    )
+
+    assert response.status_code == 503
+    assert "ADMIN_PASSWORD" in response.json()["detail"]
+
+
+def test_a_plain_host_ignores_a_token_minted_from_the_built_in_password(client, monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("IDX_ADMIN_ALLOW_DEFAULT", raising=False)
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    expires_at = int(time.time()) + 3600
+    key = hashlib.sha256(b"idx-admin:admin").digest()
+    signature = hmac.new(key, str(expires_at).encode(), hashlib.sha256).hexdigest()
+
+    response = client.get(
+        "/api/v1/update-logs", headers={"Authorization": f"Bearer {expires_at}.{signature}"}
+    )
+
+    assert response.status_code == 401
+
+
+def test_local_development_can_opt_into_the_built_in_password(client, monkeypatch):
+    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+    monkeypatch.setenv("IDX_ADMIN_ALLOW_DEFAULT", "1")
+
+    response = client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+    )
+
+    assert response.status_code == 200
+    assert response.json()["token"]
+
+
+def test_repeated_failed_logins_are_throttled(client, monkeypatch):
+    from idx_signal.api import reset_login_throttle
+
+    reset_login_throttle()
+    monkeypatch.setenv("ADMIN_USERNAME", "pemilik")
+    monkeypatch.setenv("ADMIN_PASSWORD", "sandi-uji-panjang")
+
+    statuses = [
+        client.post(
+            "/api/v1/auth/login", json={"username": "pemilik", "password": "tebakan-salah"}
+        ).status_code
+        for _ in range(12)
+    ]
+
+    assert statuses[0] == 401, statuses
+    assert 429 in statuses, statuses
+    assert statuses == sorted(statuses), "the limiter must not let a caller back in mid-window"
+
+
+def test_a_successful_login_clears_the_throttle(client, monkeypatch):
+    from idx_signal.api import reset_login_throttle
+
+    reset_login_throttle()
+    monkeypatch.setenv("ADMIN_USERNAME", "pemilik")
+    monkeypatch.setenv("ADMIN_PASSWORD", "sandi-uji-panjang")
+    for _ in range(3):
+        client.post(
+            "/api/v1/auth/login", json={"username": "pemilik", "password": "tebakan-salah"}
+        )
+
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"username": "pemilik", "password": "sandi-uji-panjang"},
+    )
+
+    assert response.status_code == 200
+    assert client.post(
+        "/api/v1/auth/login", json={"username": "pemilik", "password": "tebakan-salah"}
+    ).status_code == 401
+
+
+def test_static_assets_carry_a_cache_header(client):
+    response = client.get("/static/app.js")
+
+    assert response.status_code == 200
+    assert "max-age" in response.headers.get("cache-control", "")
+
+
+def test_the_dashboard_document_is_revalidated(client):
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert "no-cache" in response.headers.get("cache-control", "")
 
 
 def test_login_accepts_a_configured_password_on_a_deployment(client, monkeypatch):

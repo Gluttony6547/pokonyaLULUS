@@ -177,6 +177,42 @@ class TrainingAccepted(BaseModel):
     model_version: ModelVersionOut | None = None
 
 
+class DailySentimentOut(BaseModel):
+    """One session's fused news counts from the research corpus."""
+
+    trade_date: date
+    positive: int
+    negative: int
+    total_news: int
+    sentiment: str | None = None
+
+
+class NewsArticleOut(BaseModel):
+    """A headline the research labelled, with its source for the reader."""
+
+    title: str
+    url: str
+    publisher: str | None = None
+    published_at: date
+    sentiment: str
+
+
+class NewsCoverageOut(BaseModel):
+    """The span the corpus actually covers, so an empty window reads honestly."""
+
+    first_date: date
+    last_date: date
+    labelled_headlines: int
+
+
+class NewsResponse(BaseModel):
+    symbol: str
+    name: str
+    coverage: NewsCoverageOut | None = None
+    daily: list[DailySentimentOut]
+    articles: list[NewsArticleOut]
+
+
 class HealthOut(BaseModel):
     status: str
     version: str

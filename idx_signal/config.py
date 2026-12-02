@@ -230,6 +230,11 @@ def labelled_file(symbol: str) -> Path:
     return _research_file("Labelled Stock Data", f"Labelled_Stock_{symbol}.csv")
 
 
+def headlines_file(symbol: str) -> Path:
+    """The labelled research headlines, as a compact extract of the corpus."""
+    return _research_file("News Headlines", f"headlines_{symbol}.csv")
+
+
 def result_file(symbol: str, horizon_days: int) -> Path:
     """The committed research prediction for one ticker and horizon."""
     return _research_file(
@@ -330,6 +335,27 @@ def admin_password() -> str:
 def admin_password_configured() -> bool:
     """Whether a deployment supplied its own password. The local default is not one."""
     return bool(env_value("ADMIN_PASSWORD"))
+
+
+def allow_default_admin() -> bool:
+    """Explicit opt-in to the built-in admin password, for a workstation only.
+
+    Deliberately an env flag rather than a guess about the host. An earlier
+    version decided this from `VERCEL`, which left every Docker deployment
+    accepting `admin`/`admin` because that variable is only ever set on Vercel.
+    """
+    raw = (env_value("IDX_ADMIN_ALLOW_DEFAULT", "0") or "0").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def admin_login_enabled() -> bool:
+    """Whether the admin surface may accept a password at all.
+
+    Fail closed: a host that did not set ADMIN_PASSWORD gets a 503, not the
+    local default. `IDX_ADMIN_ALLOW_DEFAULT=1` is the one way to keep the
+    default, and it never applies to a token minted from that default.
+    """
+    return admin_password_configured() or allow_default_admin()
 
 
 ADMIN_TOKEN_HOURS = 12

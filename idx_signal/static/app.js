@@ -681,6 +681,7 @@ async function loadSignals() {
       : await api(`/stocks/${symbol}/signals`);
     if (request !== state.signalRequest) return;
     renderSignals(payload);
+    loadNews();
   } catch (error) {
     if (request !== state.signalRequest) return;
     if (historical && error.status === 422) {
@@ -863,6 +864,100 @@ async function loadPrices() {
 }
 
 /* History */
+
+/* Research news corpus */
+
+let newsRequest = 0;
+
+function sentimentWord(value) {
+  if (value === "positive") return "positif";
+  if (value === "negative") return "negatif";
+  if (value === "mixed") return "campuran";
+  return "tanpa label";
+}
+
+function newsSummary(daily) {
+  if (!daily) return "";
+  const counts = `${daily.total_news} berita: ${daily.positive} positif, ${daily.negative} negatif.`;
+  return daily.sentiment
+    ? `${formatDate(daily.trade_date)} · ${counts} Sentimen dominan ${sentimentWord(daily.sentiment)}.`
+    : `${formatDate(daily.trade_date)} · ${counts} Tidak ada berita berlabel pada sesi ini.`;
+}
+
+function renderNews(payload, referenceDate) {
+  const coverage = payload.coverage;
+  const articles = payload.articles || [];
+  const daily = (payload.daily || [])[0] || null;
+
+  $("news-sub").textContent = coverage
+    ? `Korpus riset ${formatDate(coverage.first_date)} sampai ${formatDate(
+        coverage.last_date,
+      )}, ${coverage.labelled_headlines} judul berlabel.`
+    : "Korpus riset tidak tersedia untuk emiten ini.";
+
+  const summary = $("news-summary");
+  summary.textContent = newsSummary(daily);
+  summary.hidden = !summary.textContent;
+
+  if (!articles.length) {
+    $("news-list").innerHTML = "";
+    $("news-list").hidden = true;
+    setState(
+      "news-state",
+      "",
+      referenceDate
+        ? `Belum ada berita pada ${formatDate(referenceDate)}.`
+        : "Belum ada berita pada korpus riset.",
+      coverage
+        ? `Korpus berhenti di ${formatDate(
+            coverage.last_date,
+          )}, jadi sinyal terbaru tidak punya berita pendamping di data ini.`
+        : "Berkas korpus tidak ikut terpasang pada deployment ini.",
+    );
+    return;
+  }
+
+  hideState("news-state");
+  $("news-list").innerHTML = articles
+    .map(
+      (article) => `
+      <li class="news-item">
+        <span class="chip" data-signal="${
+          article.sentiment === "positive" ? "BUY" : article.sentiment === "negative" ? "SELL" : "HOLD"
+        }">${escapeHtml(sentimentWord(article.sentiment))}</span>
+        <a class="news-title" href="${escapeHtml(article.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+          article.title,
+        )}</a>
+        <span class="artifact">${escapeHtml(article.publisher || "Sumber tidak dicatat")} · ${formatDate(
+          article.published_at,
+        )}</span>
+      </li>`,
+    )
+    .join("");
+  $("news-list").hidden = false;
+}
+
+async function loadNews() {
+  const symbol = state.symbol;
+  if (!symbol) return;
+  const reference = state.referenceDate;
+  const request = ++newsRequest;
+  $("news-list").hidden = true;
+  setState("news-state", "", "Memuat berita…", `Korpus riset ${symbol}.`);
+  try {
+    const query = reference ? `?date=${encodeURIComponent(reference)}` : "";
+    const payload = await api(`/news/${symbol}${query}`);
+    if (request !== newsRequest) return;
+    renderNews(payload, reference);
+  } catch (error) {
+    if (request !== newsRequest) return;
+    $("news-summary").hidden = true;
+    setState("news-state", "error", "Berita belum bisa ditampilkan.", error.message, {
+      label: "Coba lagi",
+      run: () => loadNews(),
+    });
+  }
+}
 
 function renderHistory(rows) {
   if (!rows.length) {

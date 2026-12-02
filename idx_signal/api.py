@@ -17,14 +17,25 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from secrets import compare_digest
 
-from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, config, db, training
+from . import __version__, config, db, news as news_module, training
 from .historical import (
     HistoricalDateError,
     first_usable_reference_date_from_window,
@@ -44,6 +55,7 @@ from .refresh import RefreshInProgress, refresh
 from .scheduler import due_slot, last_success_utc, run_scheduled
 from .schemas import (
     HealthOut,
+    NewsResponse,
     HistoricalSignalOut,
     HistoricalSignalsOut,
     IntradayQuoteOut,
@@ -80,6 +92,17 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 GUEST_HISTORY_LIMIT = 5
 MAX_MODEL_UPLOAD_BYTES = 50 * 1024 * 1024
 
+# The admin password is the only credential, so guesses are counted per caller.
+# In-process state is enough: the token is stateless, and a restart clearing the
+# counters is not a window an attacker can ask for.
+LOGIN_MAX_FAILURES = 8
+LOGIN_WINDOW_SECONDS = 15 * 60
+_login_failures: dict[str, list[float]] = {}
+
+# The dashboard script and stylesheet change only on deploy, and the container
+# bills a request for them because nothing marks them cacheable.
+STATIC_CACHE_CONTROL = "public, max-age=604800"
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -95,12 +118,51 @@ app = FastAPI(title="Sinyal IDX API", version=__version__, description=DESCRIPTI
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
+def reset_login_throttle() -> None:
+    """Forget recorded login failures (tests, and an operator who locked out)."""
+    _login_failures.clear()
+
+
+def _login_caller(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _login_retry_after(caller: str) -> int | None:
+    """Seconds until this caller may guess again, or None while it still may."""
+    now = time.monotonic()
+    recent = [
+        stamp for stamp in _login_failures.get(caller, [])
+        if now - stamp < LOGIN_WINDOW_SECONDS
+    ]
+    if recent:
+        _login_failures[caller] = recent
+    else:
+        _login_failures.pop(caller, None)
+    if len(recent) < LOGIN_MAX_FAILURES:
+        return None
+    return max(1, int(LOGIN_WINDOW_SECONDS - (now - recent[0])))
+
+
+def _record_login_failure(caller: str) -> None:
+    _login_failures.setdefault(caller, []).append(time.monotonic())
+
+
 @app.middleware("http")
-async def no_store_api_responses(request, call_next):
-    """A stored signal is only current for the refresh that wrote it, so API reads are not cached."""
+async def response_cache_policy(request, call_next):
+    """API reads are never cached, assets are, and the shell is revalidated.
+
+    A stored signal is only current for the refresh that wrote it. The script
+    and stylesheet are versioned by deploy, so they can be cached hard; the
+    document itself must not be, or a redeploy leaves readers on old markup.
+    """
     response = await call_next(request)
-    if request.url.path.startswith("/api/"):
+    path = request.url.path
+    if path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif path.startswith("/static/"):
+        response.headers["Cache-Control"] = STATIC_CACHE_CONTROL
+    elif path == "/" or path.endswith(".html"):
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -160,9 +222,9 @@ def _verify_admin_token(token: str) -> bool:
 
 def optional_admin(authorization: str | None = Header(default=None)) -> bool:
     """Whether the caller holds a valid admin token, without rejecting anyone else."""
-    if config.on_serverless() and not config.admin_password_configured():
-        # The signing key comes from the password, so the local default would be a
-        # public key: anyone could mint a token the service would accept.
+    if not config.admin_login_enabled():
+        # The signing key comes from the password, so the built-in default would
+        # be a public key: anyone could mint a token the service would accept.
         return False
     scheme, _, token = (authorization or "").partition(" ")
     return scheme == "Bearer" and bool(token) and _verify_admin_token(token.strip())
@@ -178,8 +240,8 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 
 
 @app.post("/api/v1/auth/login", response_model=AdminToken, tags=["system"])
-def admin_login(payload: AdminLogin) -> AdminToken:
-    if config.on_serverless() and not config.admin_password_configured():
+def admin_login(payload: AdminLogin, request: Request) -> AdminToken:
+    if not config.admin_login_enabled():
         raise HTTPException(
             status_code=503,
             detail=(
@@ -187,10 +249,25 @@ def admin_login(payload: AdminLogin) -> AdminToken:
                 "di lingkungan deployment."
             ),
         )
+
+    caller = _login_caller(request)
+    retry_after = _login_retry_after(caller)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "Terlalu banyak percobaan masuk. Coba lagi dalam "
+                f"{max(1, retry_after // 60)} menit."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
     username_ok = compare_digest(payload.username, config.admin_username())
     password_ok = compare_digest(payload.password, config.admin_password())
     if not (username_ok and password_ok):
+        _record_login_failure(caller)
         raise HTTPException(status_code=401, detail="Username atau password salah.")
+    _login_failures.pop(caller, None)
     expires_at = int(time.time()) + config.ADMIN_TOKEN_HOURS * 3600
     return AdminToken(token=_sign_admin_token(expires_at), expires_at=expires_at)
 
@@ -423,6 +500,47 @@ def historical_signals(
             mean_abs_error_pct=result.scorecard.mean_abs_error_pct,
         ),
         warnings=result.warnings,
+    )
+
+
+@app.get("/api/v1/news/{symbol}", response_model=NewsResponse, tags=["signals"])
+def stock_news(
+    symbol: str,
+    reference_date: str | None = Query(default=None, alias="date", description="Tanggal acuan, format YYYY-MM-DD"),
+    limit: int = Query(default=20, ge=1, le=100),
+    session: Session = Depends(get_session),
+) -> NewsResponse:
+    """Headlines and daily counts the reference research labelled for a ticker.
+
+    Read-only corpus, not a feed: the corpus ends in 2023, so the response
+    carries the covered range and the reader can tell that a 2026 signal has no
+    news behind it in this data rather than assuming neutral sentiment.
+    """
+    normalized = _require_symbol(symbol)
+    day = None
+    if reference_date:
+        try:
+            day = date.fromisoformat(reference_date)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Tanggal berita harus berformat YYYY-MM-DD, bukan {reference_date!r}.",
+            ) from error
+
+    try:
+        coverage = news_module.coverage(normalized)
+        daily = news_module.daily_sentiment(normalized, day=day, limit=31)
+        articles = news_module.headlines(normalized, day=day, limit=limit)
+    except news_module.NewsUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+    stock = session.get(Stock, normalized)
+    return NewsResponse(
+        symbol=normalized,
+        name=stock.name if stock else normalized,
+        coverage=coverage,
+        daily=daily,
+        articles=articles,
     )
 
 

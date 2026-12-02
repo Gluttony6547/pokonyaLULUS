@@ -309,3 +309,54 @@ test("a failed stocks reload says the date bounds are still the previous ones", 
   assert.equal(input.min, "2026-10-01");
   assert.equal(input.max, "2026-10-30");
 });
+
+test("news panel names the empty state instead of showing zeroes", () => {
+  const { context, elements } = createDashboard();
+
+  vm.runInContext(
+    "renderNews({symbol:'ADRO', coverage:{first_date:'2022-05-02',last_date:'2023-09-25'," +
+      "labelled_headlines:3293}, daily:[], articles:[]}, '2026-12-01')",
+    context,
+  );
+
+  const state = elements.get("news-state").textContent;
+  assert.match(state, /Belum ada berita/);
+  assert.match(state, /Korpus berhenti di 25 Sep 2023/);
+  assert.doesNotMatch(state, /0 berita/);
+  assert.equal(elements.get("news-list").hidden, true);
+});
+
+test("news panel lists each headline with its label, source, and session counts", () => {
+  const { context, elements } = createDashboard();
+
+  vm.runInContext(
+    "renderNews({symbol:'ADRO', coverage:{first_date:'2022-05-02',last_date:'2023-09-25'," +
+      "labelled_headlines:3293}, daily:[{trade_date:'2023-09-25',positive:24,negative:5," +
+      "total_news:29,sentiment:'positive'}], articles:[{title:'Laba ADRO naik'," +
+      "url:'https://a/1',publisher:'Bisnis',published_at:'2023-09-25',sentiment:'positive'}]})",
+    context,
+  );
+
+  const html = elements.get("news-list").innerHTML;
+  assert.match(html, /Laba ADRO naik/);
+  assert.match(html, /https:\/\/a\/1/);
+  assert.match(html, /positif/);
+  assert.match(html, /Bisnis/);
+  assert.match(elements.get("news-summary").textContent, /29 berita: 24 positif, 5 negatif\./);
+  assert.match(elements.get("news-summary").textContent, /Sentimen dominan positif\./);
+  assert.equal(elements.get("news-list").hidden, false);
+});
+
+test("a day without labelled news says so rather than calling it neutral", () => {
+  const { context, elements } = createDashboard();
+
+  vm.runInContext(
+    "renderNews({symbol:'ADRO', coverage:null, daily:[{trade_date:'2023-09-26',positive:0," +
+      "negative:0,total_news:0,sentiment:null}], articles:[]})",
+    context,
+  );
+
+  const summary = elements.get("news-summary").textContent;
+  assert.match(summary, /Tidak ada berita berlabel/);
+  assert.doesNotMatch(summary, /netral|Sentimen dominan/);
+});

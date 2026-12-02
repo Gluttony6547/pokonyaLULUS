@@ -265,6 +265,45 @@ the re-organisation added no blob storage.
 - **Retrained artifacts do not survive on Vercel.** The container filesystem is
   ephemeral there; the retrain in this report ran against a local path. See the
   README's deploy section.
-- **Sentiment features are not part of the serving path.** The reference
-  research used 19 features including news sentiment; this service serves the
-  closing-price path the artifacts expect.
+- **The news corpus is displayed, not ingested.** The reference research used
+  19 features including news sentiment; the served prediction is still the
+  closing-price path the artifacts expect. The corpus is read-only and ends on
+  25 September 2023, so no current signal has news behind it.
+
+## 10. 2 December 2026 — auth fail-closed and the news corpus
+
+Two changes, both covered by tests that failed before the code did.
+
+**Admin login refused the built-in password only when `VERCEL` was set.** That
+variable exists only on Vercel, so the documented `docker run` deployment
+accepted `admin`/`admin` and minted a valid token; reproduced against
+`TestClient` before the fix. The gate is now "this host configured a password",
+with `IDX_ADMIN_ALLOW_DEFAULT=1` as the single workstation opt-in, and
+`optional_admin` refuses tokens whenever login is disabled. Failed logins are
+counted per caller (8 per 15 minutes), answered with `429` and `Retry-After`,
+and cleared by a successful login.
+
+**Cache headers.** `/static/*` is now `public, max-age=604800`; `/` is
+`no-cache`; `/api/*` stays `no-store`.
+
+**The research news corpus is served read-only.** `idx_signal/news.py` reads
+`data/research/News Headlines/headlines_<SYMBOL>.csv` (24,151 labelled
+headlines, a five-column extract of `CODE/Labelled News Data`) and the fused
+daily counts already in `Fusion_Data_<SYMBOL>.csv`. `GET /api/v1/news/{symbol}`
+returns both plus the covered range. The fused `sentiment` code is decoded
+`-1` negative, `0` no news, `1` mixed, `2` positive; a day without news maps to
+`None` rather than a neutral label, and the panel states the corpus end date
+instead of rendering a zero.
+
+Verification: 134 pytest tests, 11 `node --test` tests, and a 47-check HTTP
+walk against a local instance seeded with live Yahoo prices for ADRO. That walk
+covered the five horizons and their predicted prices, the reference-date bounds
+(a valid session, a date past the newest session, a date before the data, a
+non-session date, and a malformed date, each with its message), admin login
+success and failure plus the guarded endpoints and the guest history cap, the
+news endpoint with and without a date, the cache headers, and the login
+throttle.
+
+The container image was not rebuilt here. `Dockerfile.vercel` copies
+`data/research`, so the new corpus travels with it, but that is a reading of the
+build file rather than an observed image.
