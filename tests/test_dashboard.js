@@ -50,6 +50,14 @@ class Element {
     this.attributes[name] = String(value);
   }
 
+  focus() {
+    this.focused = true;
+  }
+
+  select() {
+    this.selected = true;
+  }
+
   appendChild(child) {
     this.children.push(child);
     return child;
@@ -83,6 +91,7 @@ function createDashboard() {
   const document = {
     addEventListener() {},
     createElement: (tagName) => new Element(tagName),
+    querySelectorAll: () => [],
     getElementById(id) {
       if (!elements.has(id)) {
         const tagName = ["signal-rows", "history-rows"].includes(id) ? "tbody" : "div";
@@ -345,6 +354,76 @@ test("news panel lists each headline with its label, source, and session counts"
   assert.match(elements.get("news-summary").textContent, /29 berita: 24 positif, 5 negatif\./);
   assert.match(elements.get("news-summary").textContent, /Sentimen dominan positif\./);
   assert.equal(elements.get("news-list").hidden, false);
+});
+
+async function attemptLogin(context, status, detail) {
+  context.fetch = () =>
+    Promise.resolve({ ok: false, status, text: async () => JSON.stringify({ detail }) });
+  vm.runInContext(
+    "document.getElementById('login-username').value = 'admin';" +
+      "document.getElementById('login-password').value = 'sandi-salah';" +
+      "globalThis.loginAttempt = submitLogin({preventDefault() {}, " +
+      "currentTarget: document.getElementById('login-form')})",
+    context,
+  );
+  await context.loginAttempt;
+}
+
+test("a refused login is explained in the dialog, not in the banner behind it", async () => {
+  const { context, elements } = createDashboard();
+  const banner = context.document.getElementById("banner");
+
+  await attemptLogin(context, 401, "Username atau password salah.");
+
+  const notice = elements.get("login-message");
+  assert.equal(notice.hidden, false);
+  assert.equal(notice.dataset.tone, "error");
+  assert.match(notice.textContent, /Username atau password salah/);
+  assert.equal(banner.innerHTML, "");
+});
+
+test("a host without admin credentials says so instead of blaming the password", async () => {
+  const { context, elements } = createDashboard();
+  const detail =
+    "Login admin belum diatur. Set ADMIN_PASSWORD dan ADMIN_USERNAME di lingkungan deployment.";
+
+  await attemptLogin(context, 503, detail);
+
+  const notice = elements.get("login-message");
+  assert.equal(notice.hidden, false);
+  assert.equal(notice.dataset.tone, "warn");
+  assert.match(notice.textContent, /belum diaktifkan/);
+  assert.match(notice.textContent, /ADMIN_PASSWORD/);
+  assert.doesNotMatch(notice.textContent, /salah/);
+});
+
+test("a wrong password sends the cursor back to the password field", async () => {
+  const { context, elements } = createDashboard();
+
+  await attemptLogin(context, 401, "Username atau password salah.");
+
+  const password = elements.get("login-password");
+  assert.equal(password.focused, true);
+  assert.equal(password.selected, true);
+  assert.equal(elements.get("login-username").focused, undefined);
+});
+
+test("a throttled login keeps the server's retry advice", async () => {
+  const { context, elements } = createDashboard();
+
+  await attemptLogin(context, 429, "Terlalu banyak percobaan masuk. Coba lagi dalam 15 menit.");
+
+  const notice = elements.get("login-message");
+  assert.equal(notice.dataset.tone, "warn");
+  assert.match(notice.textContent, /Terlalu banyak percobaan/);
+  assert.match(notice.textContent, /15 menit/);
+});
+
+test("the login dialog carries its own message slot so a failure is visible while it is open", () => {
+  const dialog = html.match(/<dialog[^>]*id="admin-dialog"[\s\S]*?<\/dialog>/)?.[0];
+  assert.ok(dialog);
+  assert.match(dialog, /<p[^>]*id="login-message"[^>]*role="alert"[^>]*hidden/);
+  assert.match(dialog, /<button[^>]*id="login-submit"[^>]*>Masuk</);
 });
 
 test("a day without labelled news says so rather than calling it neutral", () => {

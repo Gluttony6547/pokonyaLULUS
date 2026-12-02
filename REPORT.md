@@ -295,7 +295,13 @@ returns both plus the covered range. The fused `sentiment` code is decoded
 `None` rather than a neutral label, and the panel states the corpus end date
 instead of rendering a zero.
 
-Verification: 134 pytest tests, 11 `node --test` tests, and a 47-check HTTP
+The login dialog now carries its own failure text. A refused login used to
+raise a page banner behind an open modal, and a host with no credentials
+answered "Login admin gagal", which reads as a mistyped password. The dialog
+names the cause instead: 401 points the cursor at the password field, 429 keeps
+the server's retry advice, and 503 says the panel is not switched on.
+
+Verification: 134 pytest tests, 16 `node --test` tests, and a 47-check HTTP
 walk against a local instance seeded with live Yahoo prices for ADRO. That walk
 covered the five horizons and their predicted prices, the reference-date bounds
 (a valid session, a date past the newest session, a date before the data, a

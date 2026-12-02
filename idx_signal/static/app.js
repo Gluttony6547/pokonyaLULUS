@@ -213,6 +213,7 @@ function renderAdminState() {
 function openAdminDialog() {
   const dialog = $("admin-dialog");
   if (!dialog || dialog.open) return;
+  clearLoginNotice();
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
   $("login-username").focus();
@@ -240,6 +241,51 @@ function renderHistoryScope() {
     : `Tanggal harga dan waktu pembuatan tercatat. Menampilkan ${GUEST_HISTORY_LIMIT} prediksi terakhir.`;
 }
 
+/* The dialog owns the failure text: a banner behind an open modal is out of view. */
+
+function loginFailureNotice(error) {
+  const status = error && error.status;
+  const message = (error && error.message) || "";
+  if (status === 503) {
+    return { tone: "warn", title: "Login admin belum diaktifkan", detail: message };
+  }
+  if (status === 429) {
+    return { tone: "warn", title: "Terlalu banyak percobaan masuk", detail: message };
+  }
+  if (status === 401) {
+    return {
+      tone: "error",
+      title: "Username atau password salah",
+      detail: "Periksa ejaan, lalu coba lagi.",
+      field: "login-password",
+    };
+  }
+  return { tone: "error", title: "Login admin gagal", detail: message };
+}
+
+function showLoginNotice(notice) {
+  const node = $("login-message");
+  if (!node) return;
+  node.hidden = false;
+  node.dataset.tone = notice.tone;
+  node.innerHTML = `<strong>${escapeHtml(notice.title)}</strong>${
+    notice.detail ? `<span>${escapeHtml(notice.detail)}</span>` : ""
+  }`;
+  const field = notice.field && $(notice.field);
+  if (field) {
+    field.focus();
+    field.select();
+  }
+}
+
+function clearLoginNotice() {
+  const node = $("login-message");
+  if (!node) return;
+  node.hidden = true;
+  node.innerHTML = "";
+  delete node.dataset.tone;
+}
+
 async function submitLogin(event) {
   event.preventDefault();
   const form = event.currentTarget;
@@ -257,11 +303,12 @@ async function submitLogin(event) {
     setAdminSession(session.token, session.expires_at);
     form.reset();
     clearBanner();
+    clearLoginNotice();
     closeAdminDialog();
     loadAdminPanels();
   } catch (error) {
     clearAdminSession();
-    showBanner("error", "Login admin gagal.", error.message);
+    showLoginNotice(loginFailureNotice(error));
   } finally {
     button.disabled = false;
   }

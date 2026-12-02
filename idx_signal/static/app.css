@@ -790,6 +790,27 @@ table {
   gap: 12px;
 }
 
+.login-message {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-sm);
+  font-size: 0.86rem;
+}
+
+.login-message[data-tone="warn"] {
+  border-color: var(--warn-ink);
+  background: var(--warn-tint);
+  color: var(--warn-ink);
+}
+
+.login-message[data-tone="error"] {
+  border-color: var(--sell-ink);
+  background: var(--sell-tint);
+  color: var(--sell-ink);
+}
+
 /* Footer */
 
 .footer {
