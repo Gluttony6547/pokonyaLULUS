@@ -226,7 +226,7 @@ test("guests see the signal dashboard while the admin surfaces stay hidden", () 
   assert.match(html, /<dialog[^>]*id="admin-dialog"/);
   assert.match(html, /<button[^>]*id="admin-entry"[^>]*>Masuk admin</);
   assert.doesNotMatch(html, /class="login-form"/);
-  assert.match(html, /accept="\.h5,\.joblib"/);
+  assert.match(html, /accept="\.h5"/);
 });
 
 test("a guest history request asks for five rows", async () => {
@@ -382,18 +382,15 @@ test("a refused login is explained in the dialog, not in the banner behind it", 
   assert.equal(banner.innerHTML, "");
 });
 
-test("a host without admin credentials says so instead of blaming the password", async () => {
+test("a gateway outage says so instead of blaming the password", async () => {
   const { context, elements } = createDashboard();
-  const detail =
-    "Login admin belum diatur. Set ADMIN_PASSWORD dan ADMIN_USERNAME di lingkungan deployment.";
 
-  await attemptLogin(context, 503, detail);
+  await attemptLogin(context, 503, "Service Unavailable");
 
   const notice = elements.get("login-message");
   assert.equal(notice.hidden, false);
   assert.equal(notice.dataset.tone, "warn");
-  assert.match(notice.textContent, /belum diaktifkan/);
-  assert.match(notice.textContent, /ADMIN_PASSWORD/);
+  assert.match(notice.textContent, /tidak tersedia/);
   assert.doesNotMatch(notice.textContent, /salah/);
 });
 

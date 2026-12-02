@@ -8,9 +8,6 @@ python-multipart>=0.0.9,<1
 pandas>=2.2,<4
 numpy>=2.0,<3
 scikit-learn>=1.6,<2
-# training.py writes and reads joblib artifacts; it is a scikit-learn dependency,
-# but the code imports it directly, so it is declared here.
-joblib>=1.4,<2
 yfinance>=0.2.54,<1
 # The saved artifacts are Keras 3 files created with the TensorFlow backend;
 # torch is the backend that loads them here.

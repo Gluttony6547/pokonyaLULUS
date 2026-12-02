@@ -301,6 +301,15 @@ answered "Login admin gagal", which reads as a mistyped password. The dialog
 names the cause instead: 401 points the cursor at the password field, 429 keeps
 the server's retry advice, and 503 says the panel is not switched on.
 
+The live deployment had no `ADMIN_USERNAME` or `ADMIN_PASSWORD`, so it followed
+the fail-closed path rather than an accidental default: `POST
+/api/v1/auth/login` answered `503` with `Cache-Control: no-store`, and the open
+dialog showed that message in place of the old page banner while the public
+pages, the news corpus, and the market endpoints stayed at `200`. Supplying both
+variables in the Vercel project settings and redeploying was what switched the
+admin panels on at that point; section 11 replaces that gate with the built-in
+login. The values still belong in the platform, not in this repository.
+
 Verification: 134 pytest tests, 16 `node --test` tests, and a 47-check HTTP
 walk against a local instance seeded with live Yahoo prices for ADRO. That walk
 covered the five horizons and their predicted prices, the reference-date bounds
@@ -313,3 +322,36 @@ throttle.
 The container image was not rebuilt here. `Dockerfile.vercel` copies
 `data/research`, so the new corpus travels with it, but that is a reading of the
 build file rather than an observed image.
+
+## 11. 2 December 2026 — LSTM-only serving and the admin login reopened
+
+The prediction path is back on the reference LSTM artifacts. An activated
+scikit-learn voting ensemble had been serving every signal, and its holdout
+accuracy was below the LSTM's, so the ensemble was removed rather than tuned:
+`model_registry.py` no longer builds, loads, or accepts a `.joblib` model, and
+`predict_price` has one path, the `.h5` LSTM. A retrain now fits the reference
+architecture (`3 x LSTM(96) + Dense(1)`, chronological holdout) and stores a
+`.h5` candidate, and an upload is accepted only as `.h5`. Because a deployment
+may already have an ensemble activated, `ensure_model_versions` retires any
+active artifact that is not `.h5` and puts the reference LSTM back in front of
+it, so the next refresh corrects a database that still points at an ensemble.
+
+The admin login was moved out of `api.py` into `idx_signal/auth.py`: credential
+comparison, token issue and verification, and the per-caller throttle now live
+in one module, and the API only wires them to the endpoint. The built-in
+`admin`/`admin` login is enabled again on every host, as the demo requires.
+That is a deliberate trade against the fail-closed behaviour of section 10: the
+password is the only credential and it is public, so a deployment that anyone
+else can reach should set `ADMIN_PASSWORD`. The throttle, the constant-time
+comparison, and the password-keyed token signature are unchanged, so a password
+change still revokes every issued token.
+
+Verification: 145 pytest tests and 16 `node --test` tests. The new coverage is
+the token round trip, an expired token, a token minted under another password,
+a token whose expiry was moved forward, the throttle window and its reset, the
+LSTM candidate (`artifact_path` ending in `.h5`, `model_type` `lstm`, metrics
+source `retrained LSTM, chronological holdout`), a `.joblib` upload refused with
+422, and a saved ensemble replaced by the reference LSTM on the next
+`ensure_model_versions`. A local instance on SQLite answered `200` to
+`admin`/`admin`, `401` to a wrong password, `401` to anonymous admin reads and
+`200` to the same reads with the token, and `422` to a `.joblib` upload.

@@ -28,6 +28,7 @@ from .market_data import (
     window_has_corporate_action,
 )
 from .model_registry import (
+    LSTM_SUFFIX,
     ModelUnavailable,
     Scalers,
     predict_price,
@@ -146,10 +147,14 @@ def ensure_model_versions(
         for horizon in horizons:
             existing = active_model_version(session, symbol, horizon)
             identity_row = reference_artifact(symbol, horizon)
+            if existing is not None and not existing.artifact_path.endswith(LSTM_SUFFIX):
+                # The service serves LSTM artifacts only, so a saved ensemble
+                # that somebody activated is retired in favour of the reference.
+                existing.is_active = False
+                existing = None
             if existing is not None:
-                # An active version already covers this pair. It can be the
-                # reference artifact or an ensemble somebody activated, and
-                # refresh must not put the reference back in front of it.
+                # An active LSTM version already covers this pair, and refresh
+                # must not put the reference back in front of it.
                 if existing.artifact_sha256 == identity_row["sha256"]:
                     # The same artifact can be checked out at a different
                     # absolute path on another host (Windows to Vercel Linux).

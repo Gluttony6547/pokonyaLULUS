@@ -7,10 +7,7 @@ was written by the refresh pipeline.
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import logging
-import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
@@ -35,7 +32,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import __version__, config, db, news as news_module, training
+from . import __version__, auth, config, db, news as news_module, training
 from .historical import (
     HistoricalDateError,
     first_usable_reference_date_from_window,
@@ -92,13 +89,6 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 GUEST_HISTORY_LIMIT = 5
 MAX_MODEL_UPLOAD_BYTES = 50 * 1024 * 1024
 
-# The admin password is the only credential, so guesses are counted per caller.
-# In-process state is enough: the token is stateless, and a restart clearing the
-# counters is not a window an attacker can ask for.
-LOGIN_MAX_FAILURES = 8
-LOGIN_WINDOW_SECONDS = 15 * 60
-_login_failures: dict[str, list[float]] = {}
-
 # The dashboard script and stylesheet change only on deploy, and the container
 # bills a request for them because nothing marks them cacheable.
 STATIC_CACHE_CONTROL = "public, max-age=604800"
@@ -120,31 +110,11 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 def reset_login_throttle() -> None:
     """Forget recorded login failures (tests, and an operator who locked out)."""
-    _login_failures.clear()
+    auth.throttle.clear()
 
 
 def _login_caller(request: Request) -> str:
     return request.client.host if request.client else "unknown"
-
-
-def _login_retry_after(caller: str) -> int | None:
-    """Seconds until this caller may guess again, or None while it still may."""
-    now = time.monotonic()
-    recent = [
-        stamp for stamp in _login_failures.get(caller, [])
-        if now - stamp < LOGIN_WINDOW_SECONDS
-    ]
-    if recent:
-        _login_failures[caller] = recent
-    else:
-        _login_failures.pop(caller, None)
-    if len(recent) < LOGIN_MAX_FAILURES:
-        return None
-    return max(1, int(LOGIN_WINDOW_SECONDS - (now - recent[0])))
-
-
-def _record_login_failure(caller: str) -> None:
-    _login_failures.setdefault(caller, []).append(time.monotonic())
 
 
 @app.middleware("http")
@@ -198,36 +168,10 @@ class AdminToken(BaseModel):
     expires_at: int
 
 
-def _admin_token_key() -> bytes:
-    # Keyed on the admin password, so changing ADMIN_PASSWORD invalidates every
-    # issued token without any server-side session store.
-    return hashlib.sha256(f"idx-admin:{config.admin_password()}".encode()).digest()
-
-
-def _sign_admin_token(expires_at: int) -> str:
-    signature = hmac.new(_admin_token_key(), str(expires_at).encode(), hashlib.sha256)
-    return f"{expires_at}.{signature.hexdigest()}"
-
-
-def _verify_admin_token(token: str) -> bool:
-    expires_part, _, _ = token.partition(".")
-    try:
-        expires_at = int(expires_part)
-    except ValueError:
-        return False
-    if expires_at < int(time.time()):
-        return False
-    return compare_digest(token, _sign_admin_token(expires_at))
-
-
 def optional_admin(authorization: str | None = Header(default=None)) -> bool:
     """Whether the caller holds a valid admin token, without rejecting anyone else."""
-    if not config.admin_login_enabled():
-        # The signing key comes from the password, so the built-in default would
-        # be a public key: anyone could mint a token the service would accept.
-        return False
     scheme, _, token = (authorization or "").partition(" ")
-    return scheme == "Bearer" and bool(token) and _verify_admin_token(token.strip())
+    return scheme == "Bearer" and bool(token) and auth.verify_token(token.strip())
 
 
 def require_admin(authorization: str | None = Header(default=None)) -> None:
@@ -241,17 +185,8 @@ def require_admin(authorization: str | None = Header(default=None)) -> None:
 
 @app.post("/api/v1/auth/login", response_model=AdminToken, tags=["system"])
 def admin_login(payload: AdminLogin, request: Request) -> AdminToken:
-    if not config.admin_login_enabled():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Login admin belum diatur. Set ADMIN_PASSWORD dan ADMIN_USERNAME "
-                "di lingkungan deployment."
-            ),
-        )
-
     caller = _login_caller(request)
-    retry_after = _login_retry_after(caller)
+    retry_after = auth.throttle.retry_after(caller)
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
@@ -262,14 +197,12 @@ def admin_login(payload: AdminLogin, request: Request) -> AdminToken:
             headers={"Retry-After": str(retry_after)},
         )
 
-    username_ok = compare_digest(payload.username, config.admin_username())
-    password_ok = compare_digest(payload.password, config.admin_password())
-    if not (username_ok and password_ok):
-        _record_login_failure(caller)
+    if not auth.credentials_match(payload.username, payload.password):
+        auth.throttle.record_failure(caller)
         raise HTTPException(status_code=401, detail="Username atau password salah.")
-    _login_failures.pop(caller, None)
-    expires_at = int(time.time()) + config.ADMIN_TOKEN_HOURS * 3600
-    return AdminToken(token=_sign_admin_token(expires_at), expires_at=expires_at)
+    auth.throttle.clear(caller)
+    token, expires_at = auth.issue_token()
+    return AdminToken(token=token, expires_at=expires_at)
 
 
 @app.get("/", include_in_schema=False)
@@ -669,7 +602,7 @@ async def upload_model_version(
     session: Session = Depends(get_session),
     _: None = Depends(require_admin),
 ) -> ModelVersionOut:
-    """Save an uploaded .h5 or .joblib model as a new candidate version.
+    """Save an uploaded .h5 LSTM model as a new candidate version.
 
     The file is stored beside the trained artifacts and waits for an explicit
     activation, so an upload never replaces the version that is serving.
@@ -678,9 +611,7 @@ async def upload_model_version(
     horizon = _require_horizon(horizon_days)
     filename = (file.filename or "").strip()
     if not filename.lower().endswith(UPLOAD_SUFFIXES):
-        raise HTTPException(
-            status_code=422, detail="Berkas model harus berakhiran .h5 atau .joblib."
-        )
+        raise HTTPException(status_code=422, detail="Berkas model harus berakhiran .h5.")
     payload = await file.read(MAX_MODEL_UPLOAD_BYTES + 1)
     if not payload:
         raise HTTPException(status_code=422, detail="Berkas model kosong.")

@@ -325,37 +325,17 @@ def cron_secret() -> str | None:
 
 
 def admin_username() -> str:
+    """The admin name; `admin` is the documented demo default."""
     return env_value("ADMIN_USERNAME", "admin") or "admin"
 
 
 def admin_password() -> str:
+    """The admin password; `admin` is the documented demo default.
+
+    Set ADMIN_PASSWORD to replace it. Every issued token is keyed on this
+    value, so a change signs every existing session out.
+    """
     return env_value("ADMIN_PASSWORD", "admin") or "admin"
-
-
-def admin_password_configured() -> bool:
-    """Whether a deployment supplied its own password. The local default is not one."""
-    return bool(env_value("ADMIN_PASSWORD"))
-
-
-def allow_default_admin() -> bool:
-    """Explicit opt-in to the built-in admin password, for a workstation only.
-
-    Deliberately an env flag rather than a guess about the host. An earlier
-    version decided this from `VERCEL`, which left every Docker deployment
-    accepting `admin`/`admin` because that variable is only ever set on Vercel.
-    """
-    raw = (env_value("IDX_ADMIN_ALLOW_DEFAULT", "0") or "0").strip().lower()
-    return raw in {"1", "true", "yes", "on"}
-
-
-def admin_login_enabled() -> bool:
-    """Whether the admin surface may accept a password at all.
-
-    Fail closed: a host that did not set ADMIN_PASSWORD gets a 503, not the
-    local default. `IDX_ADMIN_ALLOW_DEFAULT=1` is the one way to keep the
-    default, and it never applies to a token minted from that default.
-    """
-    return admin_password_configured() or allow_default_admin()
 
 
 ADMIN_TOKEN_HOURS = 12
@@ -364,6 +344,21 @@ ADMIN_TOKEN_HOURS = 12
 def on_serverless() -> bool:
     """Vercel sets VERCEL in the function; its filesystem is read-only at runtime."""
     return bool(env_value("VERCEL"))
+
+
+def training_epochs() -> int:
+    """Epochs for a retrained LSTM; small values keep a test run quick."""
+    try:
+        return max(1, int(env_value("IDX_TRAINING_EPOCHS", "30") or "30"))
+    except ValueError:
+        return 30
+
+
+def training_batch_size() -> int:
+    try:
+        return max(1, int(env_value("IDX_TRAINING_BATCH_SIZE", "32") or "32"))
+    except ValueError:
+        return 32
 
 
 def training_inline() -> bool:

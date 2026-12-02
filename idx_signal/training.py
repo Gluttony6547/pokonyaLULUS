@@ -1,8 +1,8 @@
 """Retraining the reference architecture on the stored price history.
 
-A job trains a scikit-learn voting ensemble (Ridge, gradient boosting and a
-random forest) on the closes this service has stored, and records the result as
-a *candidate* model version.
+A job trains the reference LSTM stack on the closes this service has stored,
+saves it as a `.h5` artifact, and records the result as a *candidate* model
+version.
 Candidates never take over the dashboard on their own: the reference artifacts
 stay active until someone activates a candidate, so a training run cannot
 silently change the signals a user is reading.
@@ -15,7 +15,6 @@ a reader of the dashboard actually has.
 
 from __future__ import annotations
 
-import io
 import logging
 import threading
 import time
@@ -30,13 +29,11 @@ from sqlalchemy.orm import Session
 from . import config, db
 from .metrics import score_classes
 from .model_registry import (
-    ENSEMBLE_SUFFIX,
-    ENSEMBLE_TYPE,
     LSTM_SUFFIX,
     LSTM_TYPE,
     Scalers,
     artifact_sha256_bytes,
-    build_ensemble,
+    build_model,
     scalers_from_research,
     validate_uploaded_model,
 )
@@ -75,10 +72,42 @@ def build_samples(closes: np.ndarray, horizon_days: int) -> Sample:
     return Sample(windows=windows, targets=targets, current=windows[:, -1])
 
 
-def _retrain(symbol: str, horizon_days: int) -> tuple[dict, str, dict, bytes]:
-    """Fit a candidate ensemble, returning (metrics, artifact name, config, payload)."""
-    import joblib
+def _fit_lstm(windows: np.ndarray, targets: np.ndarray, horizon_days: int):
+    """Train the reference LSTM stack, or explain why this host cannot."""
+    try:
+        import keras
+    except ImportError as error:  # pragma: no cover - environment dependent
+        raise TrainingUnavailable(f"Pelatihan LSTM butuh Keras yang tidak bisa diimpor: {error}")
 
+    model = build_model(horizon_days)
+    model.compile(optimizer="adam", loss="mse")
+    model.fit(
+        windows,
+        targets,
+        epochs=config.training_epochs(),
+        batch_size=config.training_batch_size(),
+        verbose=0,
+        shuffle=False,
+    )
+    return model
+
+
+def _h5_bytes(model) -> bytes:
+    """Keras saves to a path, so the model is written to a temp file and read back."""
+    import os
+    import tempfile
+
+    handle, path = tempfile.mkstemp(suffix=LSTM_SUFFIX)
+    os.close(handle)
+    try:
+        model.save(path)
+        return Path(path).read_bytes()
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+def _retrain(symbol: str, horizon_days: int) -> tuple[dict, str, dict, bytes]:
+    """Fit a candidate LSTM, returning (metrics, artifact name, config, payload)."""
     with db.session() as session:
         frame = price_frame(session, symbol, limit=3000)
     if frame.empty:
@@ -99,10 +128,12 @@ def _retrain(symbol: str, horizon_days: int) -> tuple[dict, str, dict, bytes]:
     if not input_scale or not target_scale:
         raise TrainingUnavailable("deret latih tidak punya keragaman untuk diskalakan")
 
-    model = build_ensemble()
-    model.fit((train_x - input_mean) / input_scale, (train_y - target_mean) / target_scale)
+    train_scaled = ((train_x - input_mean) / input_scale).reshape(len(train_x), horizon_days, 1)
+    target_scaled = (train_y - target_mean) / target_scale
+    model = _fit_lstm(train_scaled, target_scaled, horizon_days)
 
-    raw = np.asarray(model.predict((test_x - input_mean) / input_scale)).ravel()
+    test_scaled = ((test_x - input_mean) / input_scale).reshape(len(test_x), horizon_days, 1)
+    raw = np.asarray(model.predict(test_scaled, verbose=0)).ravel()
     predicted = raw * target_scale + target_mean
 
     actual_classes: list[str] = []
@@ -113,14 +144,13 @@ def _retrain(symbol: str, horizon_days: int) -> tuple[dict, str, dict, bytes]:
         predicted_classes.append(classify_return(float(price), current, horizon_days)[0])
 
     scores = score_classes(actual_classes, predicted_classes)
-    scores["source"] = "retrained ensemble, chronological holdout"
+    scores["source"] = "retrained LSTM, chronological holdout"
     scores["train_samples"] = int(split)
     scores["test_samples"] = int(len(windows) - split)
 
-    buffer = io.BytesIO()
-    joblib.dump(model, buffer)
+    payload = _h5_bytes(model)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    artifact_name = f"ENSEMBLE_{symbol}_Target_{horizon_days}_{stamp}{ENSEMBLE_SUFFIX}"
+    artifact_name = f"LSTM_{symbol}_Target_{horizon_days}_{stamp}{LSTM_SUFFIX}"
 
     scalers = Scalers(
         input_mean=input_mean,
@@ -129,14 +159,14 @@ def _retrain(symbol: str, horizon_days: int) -> tuple[dict, str, dict, bytes]:
         target_scale=target_scale,
     )
     config_payload = {
-        "model_type": ENSEMBLE_TYPE,
-        "architecture": "VotingRegressor(Ridge, GradientBoosting, RandomForest)",
+        "model_type": LSTM_TYPE,
+        "architecture": "3 x LSTM(96) + Dense(1)",
         "input": "close window, H sessions",
         "source": "retrained",
         "data_until": str(frame["date"].iloc[-1]),
         **scalers.as_config(),
     }
-    return scores, artifact_name, config_payload, buffer.getvalue()
+    return scores, artifact_name, config_payload, payload
 
 
 def queue_training_job(
@@ -231,7 +261,6 @@ def register_uploaded_model(
     )
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     suffix = Path(filename).suffix.lower()
-    model_type = LSTM_TYPE if suffix == LSTM_SUFFIX else ENSEMBLE_TYPE
     version = register_model_version(
         session,
         symbol=symbol,
@@ -241,12 +270,8 @@ def register_uploaded_model(
         data_until=data_until,
         metrics={},
         config_payload={
-            "model_type": model_type,
-            "architecture": (
-                "uploaded .h5 LSTM model"
-                if model_type == LSTM_TYPE
-                else "uploaded joblib ensemble"
-            ),
+            "model_type": LSTM_TYPE,
+            "architecture": "uploaded .h5 LSTM model",
             "input": "close window, H sessions",
             "source": "uploaded",
             **scalers.as_config(),

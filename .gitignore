@@ -9,3 +9,6 @@ __pycache__/
 data/*.sqlite3
 data/*.sqlite3.lock
 data/trained/
+
+# Local admin credentials for the deployed environment
+.admin-credentials.local

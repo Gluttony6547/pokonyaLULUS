@@ -19,6 +19,8 @@ from idx_signal.storage import ensure_reference_data
 @pytest.fixture(autouse=True)
 def isolated_store(tmp_path, monkeypatch):
     monkeypatch.setenv("IDX_SQLITE_PATH", str(tmp_path / "test.sqlite3"))
+    # A real LSTM fit is the point of these tests, not its length.
+    monkeypatch.setenv("IDX_TRAINING_EPOCHS", "2")
     for name in (
         "IDX_DATABASE_URL",
         "DATABASE_URL",

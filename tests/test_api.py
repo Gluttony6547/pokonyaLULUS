@@ -52,63 +52,49 @@ def test_guarded_endpoints_reject_anonymous_callers(client):
     assert client.get("/api/v1/update-logs").status_code == 401
 
 
-def test_login_refuses_the_local_default_on_a_deployment(client, monkeypatch):
-    monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-
+def test_the_built_in_admin_credentials_sign_in_without_configuration(client):
+    """admin/admin is the documented demo login, so it works on every host."""
     response = client.post(
         "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
     )
 
-    assert response.status_code == 503
-    assert "ADMIN_PASSWORD" in response.json()["detail"]
+    assert response.status_code == 200, response.text
+    assert response.json()["token"]
+    assert response.json()["expires_at"] > int(time.time())
 
 
-def test_login_refuses_the_built_in_password_on_a_plain_host(client, monkeypatch):
-    """The 503 is about being a deployment, not about being Vercel.
-
-    The Docker path documented in the README never sets VERCEL, so tying the
-    refusal to that variable left `admin`/`admin` usable on every container.
-    """
-    monkeypatch.delenv("VERCEL", raising=False)
-    monkeypatch.delenv("IDX_ADMIN_ALLOW_DEFAULT", raising=False)
-    monkeypatch.delenv("ADMIN_USERNAME", raising=False)
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-
+def test_a_wrong_password_is_refused(client):
     response = client.post(
-        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+        "/api/v1/auth/login", json={"username": "admin", "password": "tebakan-keliru"}
     )
 
-    assert response.status_code == 503
-    assert "ADMIN_PASSWORD" in response.json()["detail"]
+    assert response.status_code == 401
+    # The refusal names neither field, so a guess learns nothing from it.
+    assert response.json()["detail"] == "Username atau password salah."
 
 
-def test_a_plain_host_ignores_a_token_minted_from_the_built_in_password(client, monkeypatch):
-    monkeypatch.delenv("VERCEL", raising=False)
-    monkeypatch.delenv("IDX_ADMIN_ALLOW_DEFAULT", raising=False)
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
+def test_a_token_from_the_built_in_credentials_opens_admin_endpoints(client):
+    login = client.post(
+        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
+    )
+    token = login.json()["token"]
+
+    response = client.get("/api/v1/update-logs", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 200
+
+
+def test_a_forged_token_is_refused(client):
     expires_at = int(time.time()) + 3600
     key = hashlib.sha256(b"idx-admin:admin").digest()
     signature = hmac.new(key, str(expires_at).encode(), hashlib.sha256).hexdigest()
 
     response = client.get(
-        "/api/v1/update-logs", headers={"Authorization": f"Bearer {expires_at}.{signature}"}
+        "/api/v1/training-jobs",
+        headers={"Authorization": f"Bearer {expires_at}.{signature}0"},
     )
 
     assert response.status_code == 401
-
-
-def test_local_development_can_opt_into_the_built_in_password(client, monkeypatch):
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-    monkeypatch.setenv("IDX_ADMIN_ALLOW_DEFAULT", "1")
-
-    response = client.post(
-        "/api/v1/auth/login", json={"username": "admin", "password": "admin"}
-    )
-
-    assert response.status_code == 200
-    assert response.json()["token"]
 
 
 def test_repeated_failed_logins_are_throttled(client, monkeypatch):
@@ -177,20 +163,6 @@ def test_login_accepts_a_configured_password_on_a_deployment(client, monkeypatch
     )
 
     assert response.status_code == 200
-
-
-def test_a_forged_token_cannot_open_admin_endpoints_on_a_deployment(client, monkeypatch):
-    monkeypatch.setenv("VERCEL", "1")
-    monkeypatch.delenv("ADMIN_PASSWORD", raising=False)
-    expires_at = int(time.time()) + 3600
-    key = hashlib.sha256(b"idx-admin:admin").digest()
-    signature = hmac.new(key, str(expires_at).encode(), hashlib.sha256).hexdigest()
-
-    response = client.get(
-        "/api/v1/training-jobs", headers={"Authorization": f"Bearer {expires_at}.{signature}"}
-    )
-
-    assert response.status_code == 401
 
 
 def test_dashboard_and_assets_are_served(client):
@@ -456,33 +428,17 @@ def test_activation_switches_the_serving_version(admin_client, reference_assets)
     assert client.post("/api/v1/model-versions/999999/activate").status_code == 404
 
 
-def ensemble_bytes(horizon_days: int) -> bytes:
-    import io
-
-    import joblib
-    import numpy as np
-
-    from idx_signal.model_registry import build_ensemble
-
-    rng = np.random.default_rng(11)
-    windows = rng.normal(2000.0, 100.0, size=(40, horizon_days))
-    targets = windows[:, -1] + rng.normal(0.0, 20.0, size=40)
-    buffer = io.BytesIO()
-    joblib.dump(build_ensemble().fit(windows, targets), buffer)
-    return buffer.getvalue()
-
-
 def test_upload_saves_a_candidate_without_touching_the_active_version(
     admin_client, reference_assets
 ):
     client = admin_client
     with db.session() as session:
         ensure_model_versions(session, ["ADRO"], [1])
-    payload = ensemble_bytes(1)
+    payload = lstm_bytes(1)
 
     response = client.post(
         "/api/v1/model-versions/upload",
-        files={"file": ("custom_adro.joblib", payload, "application/octet-stream")},
+        files={"file": ("custom_adro.h5", payload, "application/x-hdf5")},
         data={"symbol": "ADRO", "horizon_days": "1"},
     )
 
@@ -498,7 +454,7 @@ def test_upload_saves_a_candidate_without_touching_the_active_version(
 
     duplicate = client.post(
         "/api/v1/model-versions/upload",
-        files={"file": ("custom_adro.joblib", payload, "application/octet-stream")},
+        files={"file": ("custom_adro.h5", payload, "application/x-hdf5")},
         data={"symbol": "ADRO", "horizon_days": "1"},
     )
     assert duplicate.status_code == 409
@@ -508,18 +464,19 @@ def test_upload_saves_a_candidate_without_touching_the_active_version(
 def test_upload_rejects_a_model_fitted_for_another_horizon(admin_client, reference_assets):
     response = admin_client.post(
         "/api/v1/model-versions/upload",
-        files={"file": ("custom_adro.joblib", ensemble_bytes(5), "application/octet-stream")},
+        files={"file": ("custom_adro.h5", lstm_bytes(5), "application/x-hdf5")},
         data={"symbol": "ADRO", "horizon_days": "1"},
     )
 
     assert response.status_code == 422
-    assert "mengharapkan 5 masukan" in response.json()["detail"]
+    assert "mengharapkan masukan" in response.json()["detail"]
+    assert "5, 1" in response.json()["detail"]
 
 
-def test_upload_requires_the_admin_token_and_a_joblib_file(client):
+def test_upload_requires_the_admin_token(client):
     anonymous = client.post(
         "/api/v1/model-versions/upload",
-        files={"file": ("custom_adro.joblib", b"x", "application/octet-stream")},
+        files={"file": ("custom_adro.h5", b"x", "application/x-hdf5")},
         data={"symbol": "ADRO", "horizon_days": "1"},
     )
     assert anonymous.status_code == 401
@@ -534,7 +491,19 @@ def test_upload_refuses_a_file_with_another_extension(admin_client):
 
     assert response.status_code == 422
     assert ".h5" in response.json()["detail"]
-    assert ".joblib" in response.json()["detail"]
+    assert ".joblib" not in response.json()["detail"]
+
+
+def test_upload_refuses_a_joblib_ensemble(admin_client):
+    """The service serves LSTM artifacts only, so an ensemble upload is refused."""
+    response = admin_client.post(
+        "/api/v1/model-versions/upload",
+        files={"file": ("custom_adro.joblib", b"x", "application/octet-stream")},
+        data={"symbol": "ADRO", "horizon_days": "1"},
+    )
+
+    assert response.status_code == 422
+    assert ".h5" in response.json()["detail"]
 
 
 def lstm_bytes(horizon_days: int) -> bytes:

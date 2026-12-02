@@ -247,7 +247,7 @@ function loginFailureNotice(error) {
   const status = error && error.status;
   const message = (error && error.message) || "";
   if (status === 503) {
-    return { tone: "warn", title: "Login admin belum diaktifkan", detail: message };
+    return { tone: "warn", title: "Layanan login sedang tidak tersedia", detail: message };
   }
   if (status === 429) {
     return { tone: "warn", title: "Terlalu banyak percobaan masuk", detail: message };
@@ -1182,7 +1182,7 @@ async function submitUpload(event) {
     showBanner(
       "warn",
       "Pilih berkas model dulu.",
-      "Berkas .h5 (model LSTM) atau .joblib (model ensemble) untuk rentang waktu yang dipilih.",
+      "Berkas .h5 (model LSTM) untuk rentang waktu yang dipilih.",
     );
     return;
   }

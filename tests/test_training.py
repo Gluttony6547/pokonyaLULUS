@@ -78,7 +78,9 @@ def test_a_run_registers_an_inactive_candidate(prices):
         assert version is not None
         assert version.is_active is False
         assert version.config["source"] == "retrained"
-        assert version.metrics["source"] == "retrained ensemble, chronological holdout"
+        assert version.config["model_type"] == "lstm"
+        assert version.artifact_path.endswith(".h5")
+        assert version.metrics["source"] == "retrained LSTM, chronological holdout"
         assert version.metrics["rows"] > 0
         assert 0.0 <= version.metrics["accuracy"] <= 1.0
         # The candidate stays out of the serving path until it is activated.
@@ -99,6 +101,38 @@ def test_activating_a_candidate_makes_it_the_serving_version(prices):
         assert version.is_active is True
         active = active_model_version(session, "ADRO", 1)
         assert active.id == version.id
+
+
+def test_refresh_puts_the_reference_lstm_back_in_front_of_a_saved_ensemble(reference_assets):
+    """Only LSTM artifacts may serve, so an activated .joblib is replaced."""
+    from datetime import date
+
+    from idx_signal.refresh import ensure_model_versions
+    from idx_signal.storage import register_model_version
+
+    with db.session() as session:
+        legacy = register_model_version(
+            session,
+            symbol="ADRO",
+            horizon_days=1,
+            artifact_path="ENSEMBLE_ADRO_Target_1_20261121T113837Z.joblib",
+            artifact_sha256="e" * 64,
+            data_until=date(2026, 11, 20),
+            metrics={},
+            config_payload={"model_type": "ensemble"},
+            artifact_bytes=b"legacy",
+        )
+        legacy.is_active = True
+
+    with db.session() as session:
+        ensure_model_versions(session, ["ADRO"], [1])
+
+    with db.session() as session:
+        active = active_model_version(session, "ADRO", 1)
+
+    assert active is not None
+    assert active.artifact_path.endswith(".h5")
+    assert active.artifact_path != legacy.artifact_path
 
 
 def test_a_failed_run_is_recorded_as_failed():

@@ -28,9 +28,10 @@ Asia/Jakarta, skipping weekends and recorded IDX holidays.
 - Price chart, indicator context (SMA, RSI, MACD, Bollinger), signal history per
   horizon, data update log, and model versions with their holdout metrics.
 - Retraining on the stored price history, queued as a job with visible status,
-  and uploading a saved model (`.h5` LSTM or `.joblib` ensemble) as a new
-  candidate version. An upload never replaces the version that is serving; it
-  waits for the same activation step a retrained candidate does.
+  and uploading a saved `.h5` LSTM as a new candidate version. Both keep the
+  reference LSTM architecture; an ensemble artifact is refused, and an upload
+  never replaces the version that is serving. It waits for the same activation
+  step a retrained candidate does.
 - Prediction history: the five newest stored signals for a guest, and up to 200
   after an admin login.
 - Research news corpus: the labelled headlines and the daily sentiment counts
@@ -62,8 +63,9 @@ Open `http://127.0.0.1:8000` for the dashboard, `/docs` for the API schema, and
 `/api/v1/health` for the machine-readable status. Copy `.env.example` to `.env`
 to point it at Postgres or to change the schedule; `.env` is gitignored.
 
-A local run without `ADMIN_PASSWORD` shows no admin panels at all. Set one in
-`.env`, or set `IDX_ADMIN_ALLOW_DEFAULT=1` to keep the built-in `admin` login.
+The admin panels open with `admin`/`admin`; set `ADMIN_USERNAME` and
+`ADMIN_PASSWORD` in `.env` to use something else. Every issued token is keyed
+on the password, so changing it signs existing sessions out.
 
 Fill the database with prices and signals with a manual update, either from the
 button on the dashboard or:
@@ -147,14 +149,18 @@ preset on "Other", and set:
 | `IDX_DATABASE_URL` | your Postgres connection string |
 | `IDX_DATABASE_SCHEMA` | a schema name, when that database already holds tables using the same names |
 | `CRON_SECRET` | a long random string |
-| `ADMIN_USERNAME` | the admin name for the model and run panels |
-| `ADMIN_PASSWORD` | a long random password; the login endpoint answers 503 until it is set |
+| `ADMIN_USERNAME` | optional; overrides the built-in `admin` name |
+| `ADMIN_PASSWORD` | optional; overrides the built-in `admin` password |
 
-`ADMIN_PASSWORD` is required on every host, not only on Vercel: a container
-that leaves it unset answers 503 to `/api/v1/auth/login` rather than accepting
-the built-in `admin`/`admin`. Repeated failed logins from one caller are
-throttled, because that password is the only credential. A workstation that
-wants the built-in login can set `IDX_ADMIN_ALLOW_DEFAULT=1`.
+The built-in `admin`/`admin` login works on every host, so a fresh checkout and
+a fresh deployment both have a way in. That is a demo credential: set both
+variables to your own values before letting anyone else use the dashboard, and
+remember that `/api/v1/auth/login` is the only place the password is checked.
+Repeated failed logins from one caller are throttled (8 inside 15 minutes,
+answered `429` with `Retry-After`), because that password is the only
+credential. A changed value takes effect after a redeploy, and because every
+token is keyed on the password, it signs out any session issued before it.
+Keep the values in the platform settings and out of the repository.
 
 Then deploy. The cron entries in `vercel.json` start firing on the first
 production deployment. Container instances scale down after a few idle minutes,
