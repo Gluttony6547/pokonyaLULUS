@@ -50,6 +50,9 @@ OOD_Z_THRESHOLD = 2.0
 # An overnight move larger than this is a corporate action, not a trend.
 CORPORATE_ACTION_JUMP = 0.30
 DEFAULT_HISTORY_PERIOD = "5y"
+# A run after the first only needs the provider's recent tail; rewriting five
+# years of bars every run is what made the database's egress the binding limit.
+INCREMENTAL_HISTORY_PERIOD = "6mo"
 
 # IDX closes its second session at 16:00 WIB. The daily bar is treated as
 # final once the close plus a short grace period has passed; before that Yahoo

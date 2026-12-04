@@ -186,13 +186,12 @@ buttons 63x44, theme toggle 130x44, refresh 204x44, and the checkbox label is a
 
 ## 7. Schedule mapping
 
-The two `vercel.json` entries are documented as sitting an hour after the slot
-they serve. That mapping was checked directly against `due_slot`, building the
-fire times as true UTC instants:
+The `vercel.json` entry is documented as sitting an hour after the slot it
+serves. That mapping was checked directly against `due_slot`, building the fire
+time as a true UTC instant:
 
 ```
 cron 1 (10:05 UTC)  fires Mon 17:05 WIB -> slot 16:05  PASS
-cron 2 (12:05 UTC)  fires Mon 19:05 WIB -> slot 18:00  PASS
 ```
 
 Vercel's Hobby plan fires a cron job within the scheduled hour rather than at
@@ -200,7 +199,6 @@ the exact minute, so every minute offset in the hour was checked:
 
 ```
 cron 1 jitter +00m .. +59m  -> slot 16:05  PASS (all six offsets)
-cron 2 jitter +00m .. +59m  -> slot 18:00  PASS (all six offsets)
 ```
 
 The earliest any fire can land is 17:00 WIB, still after the 16:05 slot and

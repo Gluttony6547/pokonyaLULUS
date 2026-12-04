@@ -40,8 +40,10 @@ from .signals import classify_return, is_out_of_distribution, out_of_distributio
 from .storage import (
     active_model_version,
     ensure_reference_data,
+    latest_price_date,
     log_update,
-    model_artifact_bytes,
+    price_frame,
+    artifact_source,
     register_model_version,
     store_prediction,
     store_prices,
@@ -250,7 +252,11 @@ def refresh(
             for symbol in symbol_list:
                 attempted += 1
                 try:
-                    frame = fetch_daily_ohlcv(symbol, period=period)
+                    stored_until = latest_price_date(session, symbol)
+                    period_for_symbol = (
+                        period if stored_until is None else config.INCREMENTAL_HISTORY_PERIOD
+                    )
+                    frame = fetch_daily_ohlcv(symbol, period=period_for_symbol)
                 except MarketDataUnavailable as error:
                     failed += 1
                     report.warnings.append(f"{symbol}: {error}")
@@ -268,20 +274,29 @@ def refresh(
 
                 try:
                     # A savepoint keeps one ticker's bad row from discarding the run.
+                    # Only unseen sessions plus the stored bar are written.
+                    fresh = (
+                        frame
+                        if stored_until is None
+                        else frame[frame["date"] >= stored_until]
+                    )
                     with session.begin_nested():
-                        report.rows_inserted += store_prices(session, symbol, frame)
+                        report.rows_inserted += store_prices(session, symbol, fresh)
                 except Exception as error:
                     failed += 1
                     report.warnings.append(f"{symbol}: penulisan harga gagal ({error})")
                     continue
 
-                last = frame.iloc[-1]
+                # Predict from what was stored: a later run fetches weeks, and a
+                # T50 model needs fifty sessions behind it.
+                history = price_frame(session, symbol, limit=max(config.HORIZONS))
+                last = history.iloc[-1]
                 data_as_of = last["date"]
-                closes = frame["close"]
+                closes = history["close"]
 
                 for horizon in horizon_list:
                     version = versions[(symbol, horizon)]
-                    if window_has_corporate_action(frame, horizon):
+                    if window_has_corporate_action(history, horizon):
                         report.warnings.append(
                             f"{symbol} T{horizon}: ada aksi korporasi di dalam jendela masukan, "
                             "prediksi dilewati"
@@ -289,12 +304,15 @@ def refresh(
                         continue
                     try:
                         scalers = Scalers.from_config(version.config)
+                        artifact_path, artifact_data = artifact_source(
+                            session, version, symbol, horizon
+                        )
                         predicted = predict_price(
-                            version.artifact_path,
+                            artifact_path,
                             horizon,
                             closes,
                             scalers,
-                            model_artifact_bytes(session, version.id),
+                            artifact_data,
                         )
                     except ModelUnavailable as error:
                         failed += 1

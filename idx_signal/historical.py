@@ -30,7 +30,7 @@ from .storage import (
     active_model_version,
     close_on_or_after,
     first_price_date_on_or_after,
-    model_artifact_bytes,
+    artifact_source,
     nth_price_date,
     price_date_range,
     price_frame_between,
@@ -172,15 +172,15 @@ def _model_for(
     version = active_model_version(session, symbol, horizon_days)
     if version is not None:
         try:
-            return (
-                version.artifact_path,
-                Scalers.from_config(version.config),
-                version.id,
-                model_artifact_bytes(session, version.id),
-            )
+            scalers = Scalers.from_config(version.config)
         except ModelUnavailable:
             # A version without stored scalers cannot predict; the reference pair can.
-            pass
+            scalers = None
+        if scalers is not None:
+            artifact_path, artifact_data = artifact_source(
+                session, version, symbol, horizon_days
+            )
+            return artifact_path, scalers, version.id, artifact_data
     return (
         reference_artifact(symbol, horizon_days)["path"],
         scalers_from_research(symbol, horizon_days),

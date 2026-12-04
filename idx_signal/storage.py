@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from .model_registry import local_artifact_path
 from .models import (
     DataUpdateLog,
     DailyPrice,
@@ -199,6 +200,41 @@ def register_model_version(
         session.add(ModelArtifact(model_version_id=version.id, content=artifact_bytes))
         session.flush()
     return version
+
+
+_ARTIFACT_CACHE: dict[str, bytes] = {}
+ARTIFACT_CACHE_SIZE = 8
+
+
+def artifact_bytes_for_version(session: Session, version: ModelVersion) -> bytes | None:
+    """The database copy of a version's artifact, memoised by its digest.
+
+    Only a version the database alone holds is read at all.
+    """
+    cached = _ARTIFACT_CACHE.get(version.artifact_sha256)
+    if cached is not None:
+        return cached
+    content = model_artifact_bytes(session, version.id)
+    if content is not None:
+        if len(_ARTIFACT_CACHE) >= ARTIFACT_CACHE_SIZE:
+            _ARTIFACT_CACHE.pop(next(iter(_ARTIFACT_CACHE)))
+        _ARTIFACT_CACHE[version.artifact_sha256] = content
+    return content
+
+
+def artifact_source(
+    session: Session, version: ModelVersion, symbol: str, horizon_days: int
+) -> tuple[str, bytes | None]:
+    """Path and stored bytes to predict with.
+
+    The local `.h5` wins when it holds the same file, so a reference model never
+    moves its 2.3 MB through the database. A retrained or uploaded version, which
+    only the database holds, is transferred.
+    """
+    local = local_artifact_path(symbol, horizon_days, version.artifact_sha256)
+    if local is not None:
+        return local, None
+    return version.artifact_path, artifact_bytes_for_version(session, version)
 
 
 def model_artifact_bytes(session: Session, model_version_id: int) -> bytes | None:

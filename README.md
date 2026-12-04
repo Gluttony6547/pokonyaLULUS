@@ -112,16 +112,18 @@ run can overwrite a straggling feed with the provider's settled end-of-day
 values. `IDX_SCHEDULE_TIMES`, `IDX_SCHEDULE_DAYS`, and `IDX_SCHEDULE_SYMBOLS`
 adjust that.
 
-On Vercel the trigger is the cron pair in `vercel.json`:
+On Vercel the trigger is one cron entry in `vercel.json`, a single run per
+trading day:
 
 | vercel.json schedule | UTC | WIB | Serves the slot |
 |----------------------|-----|-----|-----------------|
 | `5 10 * * 1-5`       | 10:05 | 17:05 | 16:05 |
-| `5 12 * * 1-5`       | 12:05 | 19:05 | 18:00 |
 
 Vercel fires cron jobs within the scheduled hour rather than at the exact
-minute on the Hobby plan, so both entries sit an hour after the slot they serve
-and the due check still finds the slot. Vercel sends
+minute on the Hobby plan, so the entry sits an hour after the slot it serves
+and the due check still finds the slot. The second slot is gone because a run
+writes only the sessions the store lacks, so there is no longer a five-year
+rewrite worth repeating. Vercel sends
 `Authorization: Bearer $CRON_SECRET` when that environment variable exists;
 without it the endpoint refuses to run, so a deployment cannot be triggered by
 a stranger.

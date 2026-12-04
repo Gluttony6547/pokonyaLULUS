@@ -121,6 +121,19 @@ def artifact_sha256_bytes(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def local_artifact_path(symbol: str, horizon_days: int, digest: str) -> str | None:
+    """The local file holding this exact artifact, when the deployment ships it.
+
+    Saved models travel with the deployment, so the database copy is redundant
+    for them and costs a whole file transfer on every prediction.
+    """
+    try:
+        path = config.artifact_file(symbol, horizon_days)
+    except config.ConfigurationError:
+        return None
+    return str(path) if artifact_sha256(str(path)) == digest else None
+
+
 LSTM_SUFFIX = ".h5"
 UPLOAD_SUFFIXES = (LSTM_SUFFIX,)
 LSTM_TYPE = "lstm"

@@ -13,7 +13,9 @@ from idx_signal.refresh import RefreshReport
 def test_vercel_crons_map_to_the_configured_wib_slots():
     config_path = Path(__file__).resolve().parents[1] / "vercel.json"
     crons = json.loads(config_path.read_text(encoding="utf-8"))["crons"]
-    expected = (time(16, 5), time(18, 0))
+    # One trigger per trading day: a refresh writes only the sessions the store
+    # lacks, so a second slot would only rewrite the same rows.
+    expected = (time(16, 5),)
 
     assert len(crons) == len(expected)
     for cron, slot_time in zip(crons, expected, strict=True):

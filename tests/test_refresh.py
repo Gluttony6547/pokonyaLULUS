@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
+import pandas as pd
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from idx_signal import config, db
-from idx_signal.models import DataUpdateLog, Prediction
+from idx_signal.models import DailyPrice, DataUpdateLog, Prediction
 from idx_signal.refresh import RefreshInProgress, refresh, refresh_guard
 from idx_signal.storage import active_model_version, recent_updates, store_prices
 from idx_signal.training import activate_version, queue_training_job, run_job
@@ -149,4 +150,49 @@ def test_unsupported_input_is_rejected(reference_assets):
         refresh(["ADRO"], horizons=(3,), kind="manual")
     with pytest.raises(ValueError):
         refresh(["TIDAKADA"], horizons=(1,), kind="manual")
+
+
+def test_the_reference_model_reads_its_artifact_from_disk(offline_fetch, reference_assets):
+    """A version whose file ships with the deployment must not cost a transfer."""
+    stored_reads: list[str] = []
+
+    def watch(conn, cursor, statement, parameters, context, executemany):
+        # create_all probes the table with PRAGMA on SQLite; only a real read counts.
+        if "model_artifacts" in statement and statement.lstrip().upper().startswith("SELECT"):
+            stored_reads.append(statement)
+
+    engine = db.engine()
+    event.listen(engine, "before_cursor_execute", watch)
+    try:
+        report = refresh(["ADRO"], horizons=(1, 5), kind="manual")
+    finally:
+        event.remove(engine, "before_cursor_execute", watch)
+
+    assert report.status == "success", report.warnings
+    assert len(report.predictions) == 2
+    assert stored_reads == []
+
+
+def test_a_second_refresh_writes_only_the_new_session(monkeypatch, prices, reference_assets):
+    """Re-upserting the whole five-year history every run is what filled the quota."""
+    frames = {"current": prices.copy()}
+
+    def fake_fetch(symbol, period=None, attempts=2):
+        return frames["current"].copy()
+
+    monkeypatch.setattr("idx_signal.refresh.fetch_daily_ohlcv", fake_fetch)
+
+    first = refresh(["ADRO"], horizons=(1,), kind="manual")
+    assert first.rows_inserted == len(prices)
+
+    new_session = prices.iloc[-1:].copy()
+    new_session.loc[:, "date"] = new_session["date"] + timedelta(days=1)
+    frames["current"] = pd.concat([prices, new_session], ignore_index=True)
+
+    second = refresh(["ADRO"], horizons=(1,), kind="manual")
+
+    # The new session plus the stored bar it settles; nothing older is rewritten.
+    assert second.rows_inserted == 2
+    with db.session() as session:
+        assert session.scalar(select(func.count()).select_from(DailyPrice)) == len(prices) + 1
 
