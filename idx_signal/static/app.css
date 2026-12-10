@@ -360,7 +360,7 @@ abbr {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1.1fr);
   gap: var(--gap);
-  align-items: start;
+  align-items: stretch;
 }
 
 .panel-head {
@@ -554,10 +554,16 @@ table {
   margin-top: -6px;
 }
 
-.signal-note {
+.signal-note,
+.disclaimer {
   margin-top: 14px;
   color: var(--muted);
   font-size: 0.84rem;
+  max-width: 100ch;
+}
+
+.disclaimer {
+  max-width: 90ch;
 }
 
 .outcome {
