@@ -156,7 +156,15 @@ def _load_lstm_file(path: Path, name: str, horizon_days: int):
     try:
         model = keras.models.load_model(str(path), compile=False)
     except Exception as error:
-        raise ModelUnavailable(f"berkas {name} gagal dimuat: {error}") from error
+        # Keras 3.16 refuses the legacy `OrthogonalInitializer` name these
+        # artifacts carry, so rebuild the shipped architecture and take the
+        # weights. A file of another architecture fails here too, and keeps the
+        # load error that explains it.
+        try:
+            model = build_model(horizon_days)
+            model.load_weights(str(path))
+        except Exception:
+            raise ModelUnavailable(f"berkas {name} gagal dimuat: {error}") from error
     return _check_lstm(model, name, horizon_days)
 
 
