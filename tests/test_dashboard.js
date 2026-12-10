@@ -194,7 +194,6 @@ test("historical rows use each signal's reference close rather than latest or po
     "≤ 480,00",
   ]);
   assert.equal(context.document.getElementById("signals-heading").textContent, "Sinyal historis");
-  assert.equal(context.document.getElementById("date-active").textContent, "Tanggal acuan aktif: 28 Okt 2026");
 });
 
 test("saved history rows calculate independent ranges from each stored close and threshold", () => {
@@ -297,7 +296,6 @@ test("a slower response for the previous reference date cannot replace the curre
   pending[0].resolve(response("2026-10-28", 1000));
   await context.oldLoad;
 
-  assert.equal(elements.get("date-active").textContent, "Tanggal acuan aktif: 29 Okt 2026");
   assert.equal(elements.get("signal-rows").rows[0].cells[2].textContent, "≥ 2.060,00");
   assert.equal(elements.get("signal-rows").rows.length, 1);
 });
@@ -317,6 +315,23 @@ test("a failed stocks reload says the date bounds are still the previous ones", 
   );
   assert.equal(input.min, "2026-10-01");
   assert.equal(input.max, "2026-10-30");
+});
+
+test("complete date bounds show no model window note", () => {
+  const { context, elements } = createDashboard();
+  context.__stocks = [
+    {
+      symbol: "ADRO",
+      first_usable_reference_date: "2022-02-15",
+      last_price_date: "2026-12-09",
+      price_session_count: 1200,
+    },
+  ];
+
+  vm.runInContext("state.symbols = __stocks; state.symbol = 'ADRO'; applyDateBounds()", context);
+
+  assert.equal(elements.get("date-hint").textContent, "");
+  delete context.__stocks;
 });
 
 test("news panel names the empty state instead of showing zeroes", () => {

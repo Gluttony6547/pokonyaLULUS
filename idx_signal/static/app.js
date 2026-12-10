@@ -478,17 +478,13 @@ function applyDateBounds() {
   } else if (!min) {
     $("date-hint").textContent = `${stock.symbol} baru punya ${sessions} sesi harga. Model membutuhkan ${WINDOW} sesi. Perbarui harga untuk mengisi rentang tanggal.`;
   } else {
-    $("date-hint").textContent = `Model memakai ${WINDOW} sesi terakhir. Tanggal paling awal yang bisa dihitung: ${formatDate(min)}. Data tersedia sampai ${formatDate(max)}.`;
+    $("date-hint").textContent = "";
   }
 }
 
 function setDateMessage(message) {
   $("date-message").textContent = message || "";
   $("reference-date").setAttribute("aria-invalid", message ? "true" : "false");
-}
-
-function renderActiveDate(value) {
-  $("date-active").textContent = `Tanggal acuan aktif: ${value}`;
 }
 
 function clearReferencePrice() {
@@ -501,7 +497,6 @@ function clearSignalView() {
   $("signal-body").hidden = true;
   hideState("signal-state");
   clearReferencePrice();
-  renderActiveDate("tidak tersedia");
 }
 
 function isIsoDate(value) {
@@ -627,7 +622,6 @@ function renderSignals(payload) {
   state.referenceClose = anchorPrice(payload, historical);
   state.referenceCloseDate = historical ? payload.reference_date : payload.last_price_date;
   renderReferencePrice();
-  renderActiveDate(formatDate(historical ? payload.reference_date : payload.last_price_date));
   renderScorecard(payload, historical);
   const historicalNote = $("historical-note");
   historicalNote.textContent = historical
@@ -713,7 +707,6 @@ async function loadSignals() {
   const historical = Boolean(reference);
   $("signal-body").hidden = true;
   clearReferencePrice();
-  renderActiveDate("memuat…");
   setState(
     "signal-state",
     "",
