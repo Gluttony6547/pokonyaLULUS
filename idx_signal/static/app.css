@@ -331,7 +331,7 @@ abbr {
 
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
   padding: var(--gap) 24px 40px;
   align-items: start;
@@ -358,7 +358,9 @@ abbr {
 
 .context {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 1.1fr);
   gap: var(--gap);
+  align-items: start;
 }
 
 .panel-head {
@@ -815,16 +817,24 @@ table {
   color: var(--muted);
   font-size: 0.84rem;
   display: grid;
-  gap: 8px;
-  max-width: 96ch;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto;
+  gap: 8px 32px;
+  align-items: start;
+}
+
+.footer p {
+  max-width: 74ch;
 }
 
 /* Empty and loading states keep their own line so they never look like data. */
 
 @media (max-width: 1240px) {
   .layout {
-    grid-template-columns: minmax(0, 1fr);
     padding: 16px 16px 32px;
+  }
+
+  .context {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .reference-price {
@@ -944,6 +954,7 @@ table {
   }
 
   .footer {
+    grid-template-columns: minmax(0, 1fr);
     padding: 16px 16px 24px;
   }
 }
