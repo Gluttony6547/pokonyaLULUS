@@ -473,6 +473,10 @@ function applyDateBounds() {
   input.min = min;
   input.max = max;
   input.disabled = !min || !max;
+  // With no date chosen the signals are the latest ones, so show that session.
+  if (!state.referenceDate) {
+    input.value = max;
+  }
   if (!max) {
     $("date-hint").textContent = `Belum ada harga tersimpan untuk ${stock.symbol}. Perbarui harga untuk mengisi rentang tanggal.`;
   } else if (!min) {
@@ -545,6 +549,7 @@ async function applyReferenceDate(value) {
   state.rejectedReference = false;
   state.referenceDate = value || null;
   $("latest-signals").hidden = !state.referenceDate;
+  applyDateBounds();
   writeUrlState();
   await loadSignals();
 }

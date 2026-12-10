@@ -334,6 +334,45 @@ test("complete date bounds show no model window note", () => {
   delete context.__stocks;
 });
 
+test("the reference date field shows the session the latest signals use", () => {
+  const { context, elements } = createDashboard();
+  context.__stocks = [
+    {
+      symbol: "ADRO",
+      first_usable_reference_date: "2022-02-15",
+      last_price_date: "2026-12-09",
+      price_session_count: 1200,
+    },
+  ];
+
+  vm.runInContext("state.symbols = __stocks; state.symbol = 'ADRO'; applyDateBounds()", context);
+
+  assert.equal(elements.get("reference-date").value, "2026-12-09");
+  delete context.__stocks;
+});
+
+test("a reloaded stock list keeps the chosen reference date", () => {
+  const { context, elements } = createDashboard();
+  context.__stocks = [
+    {
+      symbol: "ADRO",
+      first_usable_reference_date: "2022-02-15",
+      last_price_date: "2026-12-09",
+      price_session_count: 1200,
+    },
+  ];
+  const input = context.document.getElementById("reference-date");
+  input.value = "2026-10-28";
+
+  vm.runInContext(
+    "state.symbols = __stocks; state.symbol = 'ADRO'; state.referenceDate = '2026-10-28'; applyDateBounds()",
+    context,
+  );
+
+  assert.equal(input.value, "2026-10-28");
+  delete context.__stocks;
+});
+
 test("news panel names the empty state instead of showing zeroes", () => {
   const { context, elements } = createDashboard();
 
