@@ -89,6 +89,30 @@ def test_headlines_for_one_session_are_newest_first_and_bounded(corpus):
     assert rows[0]["url"] == "https://a/1"
 
 
+def test_a_publisher_saved_as_a_dict_string_is_read_as_its_title(tmp_path, monkeypatch):
+    headlines = tmp_path / "headlines.csv"
+    pd.DataFrame(
+        {
+            "published_date": ["2023-09-25"],
+            "title": ["Laba ADRO naik"],
+            "url": ["https://a/1"],
+            "publisher": [
+                "{'href': 'https://www.cnbcindonesia.com', 'title': 'CNBC Indonesia'}"
+            ],
+            "sentiment": ["positive"],
+        }
+    ).to_csv(headlines, index=False)
+    monkeypatch.setattr(config, "headlines_file", lambda symbol: headlines)
+    news.reset_cache()
+
+    try:
+        rows = news.headlines("ADRO")
+    finally:
+        news.reset_cache()
+
+    assert rows[0]["publisher"] == "CNBC Indonesia"
+
+
 def test_a_window_outside_the_corpus_returns_empty_lists_not_an_error(corpus):
     assert news.headlines("ADRO", day=date(2026, 12, 1)) == []
     assert news.daily_sentiment("ADRO", day=date(2026, 12, 1)) == []

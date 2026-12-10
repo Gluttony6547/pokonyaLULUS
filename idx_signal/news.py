@@ -9,6 +9,7 @@ a zero that reads like neutral sentiment.
 
 from __future__ import annotations
 
+import ast
 from datetime import date
 from functools import lru_cache
 
@@ -52,6 +53,25 @@ def _daily_frame(symbol: str) -> pd.DataFrame:
     return frame[["trade_date", "negative", "positive", "total_news", "sentiment"]]
 
 
+def _publisher_name(raw: str) -> str:
+    """The outlet name from a publisher cell.
+
+    The corpus stores Google News publishers as the repr of a feedparser dict,
+    so the cell reads "{'href': ..., 'title': 'CNBC Indonesia'}". The title is
+    the name a reader recognises; anything else is passed through.
+    """
+    text = raw.strip()
+    if not text.startswith("{"):
+        return text
+    try:
+        parsed = ast.literal_eval(text)
+    except (ValueError, SyntaxError):
+        return text
+    if not isinstance(parsed, dict):
+        return text
+    return str(parsed.get("title") or parsed.get("href") or "").strip()
+
+
 @lru_cache(maxsize=8)
 def _article_frame(symbol: str) -> pd.DataFrame:
     try:
@@ -63,7 +83,7 @@ def _article_frame(symbol: str) -> pd.DataFrame:
     frame["published_at"] = pd.to_datetime(frame["published_date"], errors="coerce").dt.date
     frame = frame.dropna(subset=["published_at", "title", "url"])
     frame["sentiment"] = frame["sentiment"].astype(str).str.strip().str.lower()
-    frame["publisher"] = frame["publisher"].fillna("").astype(str)
+    frame["publisher"] = frame["publisher"].fillna("").astype(str).map(_publisher_name)
     return frame[["published_at", "title", "url", "publisher", "sentiment"]]
 
 
